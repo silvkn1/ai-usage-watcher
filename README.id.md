@@ -19,12 +19,12 @@
 </p>
 
 <p align="center">
-  Sering tiba-tiba kena limit 5 jam Claude Code di tengah ngoding? <strong>AI Usage Watcher</strong> adalah widget desktop native Windows ringan (~615 KB <code>.exe</code>, tanpa dependensi tambahan) yang menempel rapi sebagai Pill HUD dan memekar otomatis saat disorot kursor. Berbeda dari skrip CLI satu layanan, widget ini memantau <strong>Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode &amp; Ollama</strong> sekaligus dengan lencana sesi langsung (<code>?</code> konfirmasi, <code>●</code> berjalan, <code>✓</code> selesai).
+  Sering tiba-tiba kena limit 5 jam Claude Code di tengah ngoding? <strong>AI Usage Watcher</strong> adalah widget desktop native Windows ringan (~627 KB <code>.exe</code>, tanpa dependensi tambahan) yang menempel rapi sebagai Pill HUD dan memekar otomatis saat disorot kursor. Berbeda dari skrip CLI satu layanan, widget ini memantau <strong>Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode &amp; Ollama</strong> sekaligus dengan lencana sesi langsung (<code>?</code> konfirmasi, <code>●</code> berjalan, <code>✓</code> selesai).
 </p>
 
 <p align="center">
-  <a href="https://github.com/silvkn1/ai-usage-watcher/releases/download/v1.2.3/AIUsageWatcher-1.2.3.0.zip">
-    <img src="https://img.shields.io/badge/⬇_Unduh_v1.2.3_(.zip_·_319_KB)-238636?style=for-the-badge&amp;logo=windows&amp;logoColor=white" alt="Unduh AIUsageWatcher-1.2.3.0.zip" />
+  <a href="https://github.com/silvkn1/ai-usage-watcher/releases/download/v1.2.4/AIUsageWatcher-1.2.4.0.zip">
+    <img src="https://img.shields.io/badge/⬇_Unduh_v1.2.4_(.zip_·_324_KB)-238636?style=for-the-badge&amp;logo=windows&amp;logoColor=white" alt="Unduh AIUsageWatcher-1.2.4.0.zip" />
   </a>
   &nbsp;
   <a href="https://github.com/silvkn1/ai-usage-watcher/releases/latest">
@@ -34,8 +34,8 @@
 
 <p align="center">
   <strong>100% lokal · Tanpa telemetri · Prompt tidak pernah keluar dari PC</strong><br />
-  <sub><code>SHA-256 (AIUsageWatcher-1.2.3.0.zip): f99a9aef9f808d83f3a7df1fdab690d7dcbfd0c77058dbc45988e826ace09d65</code></sub><br />
-  <sub><code>SHA-256 (AIUsageWatcher.exe): d5c1d1394782921d53e20d097c866d57f5bc471727fe87bf9709a36e37f8c8ed</code></sub>
+  <sub><code>SHA-256 (AIUsageWatcher-1.2.4.0.zip): dba3c5de7b9f0d03f3217053915ab63bd49288fb15809869935473d8105394f9</code></sub><br />
+  <sub><code>SHA-256 (AIUsageWatcher.exe): dd66ca2a7355a7dece2e403dcb7644ef12b16da0118688d6cfbe04516a75b40d</code></sub>
 </p>
 
 <p align="center">
