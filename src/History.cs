@@ -321,6 +321,7 @@ namespace ClaudeUsageWidget
             if (!File.Exists(wsl)) return;
             ProcessStartInfo psi = new ProcessStartInfo(wsl, "-l --running -q");
             psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true;
+            psi.EnvironmentVariables["WSL_UTF8"] = "0";
             psi.StandardOutputEncoding = Encoding.Unicode;   // wsl.exe menulis UTF-16
             string output = "";
             using (Process p = Process.Start(psi))

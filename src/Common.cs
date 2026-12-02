@@ -4,13 +4,15 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Web.Script.Serialization;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 [assembly: System.Reflection.AssemblyTitle("AI Usage Watcher")]
 [assembly: System.Reflection.AssemblyProduct("AI Usage Watcher")]
-[assembly: System.Reflection.AssemblyVersion("1.2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.4.0")]
 
 namespace ClaudeUsageWidget
 {
@@ -347,6 +349,31 @@ namespace ClaudeUsageWidget
         }
     }
 
+    internal static class HttpHelper
+    {
+        /// <summary>Creates an HttpClient that never sends Windows Negotiate/NTLM/Kerberos default credentials.</summary>
+        public static HttpClient CreateClient(TimeSpan timeout, bool allowAutoRedirect, bool useProxy)
+        {
+            try
+            {
+                if ((int)ServicePointManager.SecurityProtocol != 0)
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            }
+            catch { }
+            HttpClientHandler handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = allowAutoRedirect,
+                UseDefaultCredentials = false,
+                PreAuthenticate = false,
+                Credentials = null,
+                UseProxy = useProxy
+            };
+            HttpClient client = new HttpClient(handler);
+            client.Timeout = timeout;
+            return client;
+        }
+    }
+
     internal static class ProcessHelper
     {
         public static string ExplorerExe
@@ -379,20 +406,6 @@ namespace ClaudeUsageWidget
         public static void KillTree(System.Diagnostics.Process p)
         {
             if (p == null) return;
-            try
-            {
-                int pid = p.Id;
-                System.Diagnostics.ProcessStartInfo tk = new System.Diagnostics.ProcessStartInfo(SystemExe("taskkill.exe"), "/PID " + pid + " /T /F")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (System.Diagnostics.Process kp = System.Diagnostics.Process.Start(tk))
-                {
-                    if (kp != null) kp.WaitForExit(3000);
-                }
-            }
-            catch { }
             try { if (!p.HasExited) p.Kill(); } catch { }
         }
 
@@ -491,7 +504,7 @@ namespace ClaudeUsageWidget
             System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(exe, "\"" + safe + "\"");
             psi.WorkingDirectory = safe.StartsWith(@"\\", StringComparison.Ordinal) ? Paths.AppDir : safe;
             psi.UseShellExecute = !isCmd;
-            psi.CreateNoWindow = true;
+            psi.CreateNoWindow = isCmd;
             using (System.Diagnostics.Process.Start(psi)) { }
             return true;
         }
@@ -503,9 +516,6 @@ namespace ClaudeUsageWidget
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -593,22 +603,8 @@ namespace ClaudeUsageWidget
                 if (best != IntPtr.Zero)
                 {
                     if (IsIconic(best)) ShowWindow(best, 9); // SW_RESTORE
-                    IntPtr fg = GetForegroundWindow();
-                    uint dummy;
-                    uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
-                    uint curTid = GetCurrentThreadId();
-                    bool attached = false;
-                    try
-                    {
-                        if (fgTid != 0 && fgTid != curTid)
-                            attached = AttachThreadInput(curTid, fgTid, true);
-                        BringWindowToTop(best);
-                        return SetForegroundWindow(best);
-                    }
-                    finally
-                    {
-                        if (attached) AttachThreadInput(curTid, fgTid, false);
-                    }
+                    BringWindowToTop(best);
+                    return SetForegroundWindow(best);
                 }
             }
             catch (Exception ex) { Log.Write("focus.window", ex); }

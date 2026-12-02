@@ -40,11 +40,7 @@ namespace ClaudeUsageWidget
 
         private static HttpClient CreateClient()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            HttpClientHandler handler = new HttpClientHandler { AllowAutoRedirect = false };
-            HttpClient c = new HttpClient(handler);
-            c.Timeout = TimeSpan.FromSeconds(10);
-            return c;
+            return HttpHelper.CreateClient(TimeSpan.FromSeconds(10), false, true);
         }
 
         private static bool HostMatches(string host, string domain)
@@ -152,7 +148,9 @@ namespace ClaudeUsageWidget
             else if ((HostMatches(host, "discord.com") || HostMatches(host, "discordapp.com")) &&
                      path.StartsWith("/api/webhooks", StringComparison.OrdinalIgnoreCase))
             {
-                d["content"] = "**[" + title + "]** " + message;
+                string discordContent = "**[" + title + "]** " + message;
+                if (discordContent.Length > 2000) discordContent = discordContent.Substring(0, 1999) + "…";
+                d["content"] = discordContent;
                 d["username"] = "AI Usage Watcher";
             }
             else
@@ -170,7 +168,7 @@ namespace ClaudeUsageWidget
         {
             Uri uri;
             string valErr;
-            if (!IsSafeWebhookUrl(url, out uri, out valErr)) return valErr;
+            if (!IsSafeWebhookUrl(url, out uri, out valErr)) { RecordError(valErr); return valErr; }
             try
             {
                 IPAddress[] addrs = await Dns.GetHostAddressesAsync(uri.DnsSafeHost).ConfigureAwait(false);

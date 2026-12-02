@@ -32,7 +32,7 @@ namespace ClaudeUsageWidget
             {
                 try
                 {
-                    acquired = mutex.WaitOne(waitUpdate ? 5000 : 0, false);
+                    acquired = mutex.WaitOne(waitUpdate ? 15000 : 0, false);
                 }
                 catch (AbandonedMutexException)
                 {

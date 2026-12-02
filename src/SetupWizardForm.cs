@@ -619,8 +619,16 @@ namespace ClaudeUsageWidget
             _chkAutostart.Font = MakeFont("Segoe UI Semibold", 9.5f, FontStyle.Bold);
             _chkAutostart.AutoSize = true;
             _chkAutostart.UseMnemonic = false;
-            _chkAutostart.Checked = true;
-            try { _chkAutostart.Checked = Autostart.IsEnabled; } catch { }
+            if (Paths.Portable)
+            {
+                _chkAutostart.Checked = false;
+                _chkAutostart.Enabled = false;
+            }
+            else
+            {
+                _chkAutostart.Checked = true;
+                try { _chkAutostart.Checked = Autostart.IsEnabled; } catch { }
+            }
             _chkAutostart.Margin = new Padding(0, 0, 0, 10);
             t.Controls.Add(_chkAutostart);
 
@@ -723,6 +731,28 @@ namespace ClaudeUsageWidget
             UpdatePillAppearance(_stepPill3, _step == 2);
         }
 
+        private static void RefillCombo(ComboBox cbo, params string[] items)
+        {
+            int sel = cbo.SelectedIndex;
+            cbo.BeginUpdate();
+            cbo.Items.Clear();
+            for (int i = 0; i < items.Length; i++) cbo.Items.Add(items[i]);
+            cbo.EndUpdate();
+            if (sel >= 0 && sel < cbo.Items.Count) cbo.SelectedIndex = sel;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int maxW = Math.Max(360, wa.Width - 20);
+            int maxH = Math.Max(360, wa.Height - 20);
+            if (MinimumSize.Width > maxW || MinimumSize.Height > maxH)
+                MinimumSize = new Size(Math.Min(MinimumSize.Width, maxW), Math.Min(MinimumSize.Height, maxH));
+            if (Width > maxW || Height > maxH)
+                Size = new Size(Math.Min(Width, maxW), Math.Min(Height, maxH));
+        }
+
         private void UpdatePillAppearance(Label pill, bool active)
         {
             pill.BackColor = active ? Palette.Accent : Palette.Track;
@@ -772,6 +802,11 @@ namespace ClaudeUsageWidget
             _lblMode.Text = L.T("wizard.view.mode");
             _rbDualCards.Text = L.T("wizard.view.dual");
             _rbPill.Text = L.T("wizard.view.pill");
+            RefillCombo(_cboTheme, L.T("set.theme.dark"), L.T("set.theme.light"), L.T("set.theme.system"));
+            RefillCombo(_cboBackdrop, L.T("backdrop.acrylic"), L.T("backdrop.mica"), L.T("backdrop.mica_alt"), L.T("backdrop.solid"));
+            RefillCombo(_cboEdge, L.T("edge.top"), L.T("edge.top_left"), L.T("edge.top_right"),
+                L.T("edge.bottom"), L.T("edge.bottom_left"), L.T("edge.bottom_right"), L.T("edge.left"), L.T("edge.right"));
+            RefillCombo(_cboCardLayout, L.T("set.cardlayout.auto"), L.T("set.cardlayout.2col"), L.T("set.cardlayout.3col"));
 
             _chkAutostart.Text = L.T("wizard.autostart");
             _chkCompanion.Text = L.T("wizard.companion");
@@ -891,67 +926,97 @@ namespace ClaudeUsageWidget
 
         private async void FinishAndSave()
         {
-            _cfg.FirstRunCompleted = true;
-
-            if (_cboLang.SelectedIndex >= 0 && _cboLang.SelectedIndex < _langCodes.Count)
-                _cfg.Language = _langCodes[_cboLang.SelectedIndex];
-
-            _cfg.ScanClaude = _chkClaude.Checked;
-            _cfg.ScanGemini = _chkGemini.Checked;
-            _cfg.ScanCodex = _chkCodex.Checked;
-            _cfg.ScanGeminiCli = _chkGeminiCli.Checked;
-            _cfg.ScanOpenCode = _chkOpenCode.Checked;
-            _cfg.OllamaEnabled = _chkOllama.Checked;
-            _cfg.OllamaPort = (int)_numOllamaPort.Value;
-
-            _cfg.Theme = _cboTheme.SelectedIndex == 1 ? "light" : (_cboTheme.SelectedIndex == 2 ? "system" : "dark");
-            if (_cboBackdrop.SelectedIndex >= 0 && _cboBackdrop.SelectedIndex < Backdrops.Length)
-                _cfg.Backdrop = Backdrops[_cboBackdrop.SelectedIndex];
-
-            _cfg.DockTop = _chkDock.Checked;
-            if (_cboEdge.SelectedIndex >= 0 && _cboEdge.SelectedIndex < Edges.Length)
-                _cfg.DockEdge = Edges[_cboEdge.SelectedIndex];
-
-            _cfg.Compact = _rbPill.Checked;
-            _cfg.CardLayout = _cboCardLayout.SelectedIndex == 2 ? "3col" : (_cboCardLayout.SelectedIndex == 1 ? "2col" : "auto");
-
-            if (_chkCurrency.Checked)
-            {
-                _cfg.CurrencyCustomEnabled = true;
-                if (string.IsNullOrEmpty(_cfg.CurrencySymbol)) _cfg.CurrencySymbol = "Rp";
-                if (_cfg.CurrencyRate <= 0) _cfg.CurrencyRate = 16200;
-            }
-            else
-            {
-                _cfg.CurrencyCustomEnabled = false;
-            }
-
             try
             {
-                if (Autostart.IsEnabled != _chkAutostart.Checked)
-                    Autostart.Set(_chkAutostart.Checked);
+                _cfg.FirstRunCompleted = true;
+
+                if (_cboLang.SelectedIndex >= 0 && _cboLang.SelectedIndex < _langCodes.Count)
+                    _cfg.Language = _langCodes[_cboLang.SelectedIndex];
+
+                _cfg.ScanClaude = _chkClaude.Checked;
+                _cfg.ScanGemini = _chkGemini.Checked;
+                _cfg.ScanCodex = _chkCodex.Checked;
+                _cfg.ScanGeminiCli = _chkGeminiCli.Checked;
+                _cfg.ScanOpenCode = _chkOpenCode.Checked;
+                _cfg.OllamaEnabled = _chkOllama.Checked;
+                _cfg.OllamaPort = (int)_numOllamaPort.Value;
+
+                _cfg.Theme = _cboTheme.SelectedIndex == 1 ? "light" : (_cboTheme.SelectedIndex == 2 ? "system" : "dark");
+                if (_cboBackdrop.SelectedIndex >= 0 && _cboBackdrop.SelectedIndex < Backdrops.Length)
+                    _cfg.Backdrop = Backdrops[_cboBackdrop.SelectedIndex];
+
+                _cfg.DockTop = _chkDock.Checked;
+                if (_cboEdge.SelectedIndex >= 0 && _cboEdge.SelectedIndex < Edges.Length)
+                    _cfg.DockEdge = Edges[_cboEdge.SelectedIndex];
+
+                _cfg.Compact = _rbPill.Checked;
+                _cfg.CardLayout = _cboCardLayout.SelectedIndex == 2 ? "3col" : (_cboCardLayout.SelectedIndex == 1 ? "2col" : "auto");
+
+                if (_chkCurrency.Checked)
+                {
+                    _cfg.CurrencyCustomEnabled = true;
+                    if (string.IsNullOrEmpty(_cfg.CurrencySymbol)) _cfg.CurrencySymbol = "Rp";
+                    if (_cfg.CurrencyRate <= 0) _cfg.CurrencyRate = 16200;
+                }
+                else
+                {
+                    _cfg.CurrencyCustomEnabled = false;
+                }
+
+                if (!Paths.Portable)
+                {
+                    try
+                    {
+                        if (Autostart.IsEnabled != _chkAutostart.Checked)
+                            Autostart.Set(_chkAutostart.Checked);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("wizard.autostart", ex);
+                    }
+                }
+
+                if (_chkCompanion.Checked)
+                {
+                    _btnNext.Enabled = false;
+                    _btnBack.Enabled = false;
+                    _btnSkip.Enabled = false;
+                    string compErr = null;
+                    bool compOk = false;
+                    try
+                    {
+                        compOk = await System.Threading.Tasks.Task.Run(delegate
+                        {
+                            string paths, error;
+                            bool ok = CompanionInstaller.Install(out paths, out error);
+                            compErr = error;
+                            return ok;
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        compErr = ex.Message;
+                    }
+                    if (IsDisposed) return;
+                    if (!compOk && !string.IsNullOrEmpty(compErr))
+                        Log.Write("wizard.companion: " + compErr);
+                }
+
+                _cfg.Save();
+                DialogResult = DialogResult.OK;
+                Close();
             }
             catch (Exception ex)
             {
-                Log.Write("wizard.autostart", ex);
-            }
-
-            if (_chkCompanion.Checked)
-            {
-                _btnNext.Enabled = false;
-                _btnBack.Enabled = false;
-                _btnSkip.Enabled = false;
-                await System.Threading.Tasks.Task.Run(delegate
+                Log.Write("wizard.finish", ex);
+                if (!IsDisposed)
                 {
-                    string paths, error;
-                    CompanionInstaller.Install(out paths, out error);
-                });
-                if (IsDisposed) return;
+                    _btnNext.Enabled = true;
+                    _btnBack.Enabled = true;
+                    _btnSkip.Enabled = true;
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
-
-            _cfg.Save();
-            DialogResult = DialogResult.OK;
-            Close();
         }
     }
 }

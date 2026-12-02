@@ -3921,6 +3921,255 @@ namespace Tests
                 catch { }
             }
         }
+
+        public static void Test_Edr_Hardening_NoThreadAttachOrShellReflection()
+        {
+            const BindingFlags AnyStatic = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
+            Assert.True(typeof(ProcessHelper).GetMethod("AttachThreadInput", AnyStatic) == null,
+                "ProcessHelper must not P/Invoke AttachThreadInput");
+            Assert.True(typeof(TrayApp).GetMethod("Shell_NotifyIconGetRect", AnyStatic) == null,
+                "TrayApp must not P/Invoke Shell_NotifyIconGetRect");
+            Assert.True(typeof(TrayApp).GetField("NiWindow", AnyStatic) == null &&
+                        typeof(TrayApp).GetField("NiId", AnyStatic) == null &&
+                        typeof(TrayApp).GetField("NiText", AnyStatic) == null,
+                "TrayApp must not reflect private NotifyIcon fields");
+            Assert.True(typeof(CompanionInstaller).GetMethod("RunCliInstall", AnyStatic) == null,
+                "CompanionInstaller must not spawn hidden cmd.exe CLI installer");
+
+            Assert.False(ProcessHelper.FocusWindow(null), "FocusWindow(null) must safely return false");
+            ProcessHelper.KillTree(null);
+
+            using (System.Net.Http.HttpClient c1 = HttpHelper.CreateClient(TimeSpan.FromSeconds(7), false, false))
+            {
+                Assert.Equal(TimeSpan.FromSeconds(7), c1.Timeout, "HttpHelper must preserve requested timeout");
+            }
+        }
+
+        public static void Test_PostAudit_Tooltip_Http_And_Webhook()
+        {
+            L.Set("en");
+            Assert.Equal(L.T("na"), TrayText.Pct(null), "TrayText.Pct(null) must not throw NullReferenceException");
+
+            RateLimitSnapshot rl = new RateLimitSnapshot();
+            rl.FiveHour.Available = true; rl.FiveHour.UsedPercent = 40;
+            rl.SevenDay.Available = true; rl.SevenDay.UsedPercent = 60;
+            rl.AntigravityFiveHour.Available = true; rl.AntigravityFiveHour.UsedPercent = 25;
+            rl.AntigravitySevenDay.Available = true; rl.AntigravitySevenDay.UsedPercent = 15;
+            rl.CodexFiveHour.Available = true; rl.CodexFiveHour.UsedPercent = 10;
+            rl.CodexSevenDay.Available = true; rl.CodexSevenDay.UsedPercent = 20;
+            UsageSnapshot u = new UsageSnapshot();
+            u.CodexWeek.Input = 100;
+            u.TodayTotal.Cost = 1.25;
+
+            string tip = TrayText.Tooltip(rl, u, null, 63, true, true, true);
+            Assert.True(tip.Length <= 63, "3-provider compact tooltip must fit <= 63 chars (was " + tip.Length + ")");
+            Assert.True(tip.Contains("C:") && tip.Contains("AG:") && tip.Contains("CX:"), "3-provider compact tooltip must retain C:/AG:/CX: prefixes");
+            Assert.True(tip.Contains("$1.25"), "3-provider compact tooltip must preserve today cost without truncation");
+
+            var prevProto = System.Net.ServicePointManager.SecurityProtocol;
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.SystemDefault;
+                using (System.Net.Http.HttpClient c = HttpHelper.CreateClient(TimeSpan.FromSeconds(5), false, false))
+                {
+                    Assert.Equal(System.Net.SecurityProtocolType.SystemDefault, System.Net.ServicePointManager.SecurityProtocol,
+                        "HttpHelper must preserve SystemDefault TLS (including TLS 1.3)");
+                }
+            }
+            finally
+            {
+                System.Net.ServicePointManager.SecurityProtocol = prevProto;
+            }
+
+            string longBody = new string('x', 2500);
+            string discordJson = WebhookSender.BuildPayload("https://discord.com/api/webhooks/1/abc", "Alert", longBody);
+            Dictionary<string, object> dp = J.Parse(discordJson);
+            string dContent = J.Str(dp, "content");
+            Assert.True(dContent != null && dContent.Length <= 2000, "Discord payload content must clamp to <= 2000 chars");
+        }
+
+        public static void Test_PostAudit_Usage_Dedup_Replay_And_Hooks()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "cuw_postaudit_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                Pricing pr = Pricing.Load();
+
+                // 1. Subagent JSONL mentioning USER_INPUT / GENERIC must not be dropped by ProcessAntigravityActivity
+                string claudeRoot = Path.Combine(tmp, "claude_proj");
+                string subDir = Path.Combine(claudeRoot, "subagents");
+                Directory.CreateDirectory(subDir);
+                string subFile = Path.Combine(subDir, "agent-sub.jsonl");
+                string nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+                string subLine = "{\"type\":\"assistant\",\"timestamp\":\"" + nowIso + "\",\"requestId\":\"req_sub1\",\"message\":{\"id\":\"m_sub1\",\"model\":\"claude-3-5-sonnet\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":200,\"cache_read_input_tokens\":0}},\"text\":\"prompt mentioned \\\"USER_INPUT\\\" and \\\"GENERIC\\\"\"}";
+                File.WriteAllText(subFile, subLine + "\n");
+
+                UsageScanner scSub = new UsageScanner(pr);
+                scSub.CacheFilePath = null;
+                scSub.Roots = delegate { return new List<string> { claudeRoot }; };
+                scSub.Scan();
+                UsageSnapshot snapSub = scSub.Snapshot();
+                Assert.Equal(1200L, snapSub.TodayTotal.Total, "Claude subagent line containing USER_INPUT/GENERIC must be counted");
+
+                // 2. Copilot / Custom / Cline append without embedded timestamp must NOT double-count prior items
+                string customDir = Path.Combine(tmp, "custom");
+                string cpDir = Path.Combine(tmp, ".copilot");
+                string clineDir = Path.Combine(tmp, "cline");
+                string clineTask = Path.Combine(clineDir, "task-123");
+                Directory.CreateDirectory(customDir);
+                Directory.CreateDirectory(cpDir);
+                Directory.CreateDirectory(clineTask);
+
+                string customFile = Path.Combine(customDir, "events.jsonl");
+                File.WriteAllText(customFile, "{\"model\":\"gpt-4.1\",\"input_tokens\":500,\"output_tokens\":100}\n");
+                string cpFile = Path.Combine(cpDir, "cp.jsonl");
+                File.WriteAllText(cpFile, "{\"model\":\"gpt-4.1\",\"usage\":{\"promptTokens\":400,\"completionTokens\":50}}\n");
+                string clineFile = Path.Combine(clineTask, "ui_messages.json");
+                File.WriteAllText(clineFile, "[{\"say\":\"api_req_started\",\"ts\":" + (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds + ",\"text\":\"{\\\"tokensIn\\\":300,\\\"tokensOut\\\":80,\\\"model\\\":\\\"claude-3-5-sonnet\\\"}\"}]");
+
+                string cacheFile = Path.Combine(tmp, "scan_cache.json");
+                UsageScanner sc1 = new UsageScanner(pr);
+                sc1.CacheFilePath = cacheFile;
+                sc1.ScanClaude = false; sc1.ScanGemini = false; sc1.ScanCodex = false; sc1.ScanGeminiCli = false; sc1.ScanOpenCode = false;
+                sc1.ScanCline = true; sc1.ScanCopilot = true;
+                sc1.Roots = delegate { return new List<string>(); };
+                sc1.ClineRoots = delegate { return new List<string> { clineDir }; };
+                sc1.CopilotDirs = delegate { return new List<string> { cpDir }; };
+                sc1.CustomJsonlDirs = customDir;
+                sc1.Scan();
+
+                System.Threading.Thread.Sleep(40);
+                File.AppendAllText(customFile, "{\"model\":\"gpt-4.1\",\"input_tokens\":200,\"output_tokens\":50}\n");
+                File.AppendAllText(cpFile, "{\"model\":\"gpt-4.1\",\"usage\":{\"promptTokens\":100,\"completionTokens\":25}}\n");
+                File.SetLastWriteTimeUtc(clineFile, DateTime.UtcNow.AddSeconds(2));
+                sc1.Scan();
+
+                UsageSnapshot snapAppend = sc1.Snapshot();
+                Assert.Equal(850L, snapAppend.TodayTotal.Total - snapAppend.ClineToday.Total - snapAppend.CopilotToday.Total, "Custom JSONL append must not double-count");
+                Assert.Equal(575L, snapAppend.CopilotToday.Total, "Copilot append must count each line once (575 total)");
+                Assert.Equal(380L, snapAppend.ClineToday.Total, "Cline re-scan with unchanged item must not double-count (380 total)");
+
+                // 3. Cache replay must preserve SessionKey ("cline:task-123") and non-midnight LastActivity
+                UsageScanner scReplay = new UsageScanner(pr);
+                scReplay.CacheFilePath = cacheFile;
+                scReplay.ScanClaude = false; scReplay.ScanGemini = false; scReplay.ScanCodex = false; scReplay.ScanGeminiCli = false; scReplay.ScanOpenCode = false;
+                scReplay.ScanCline = true; scReplay.ScanCopilot = true;
+                scReplay.Roots = delegate { return new List<string>(); };
+                scReplay.ClineRoots = delegate { return new List<string> { clineDir }; };
+                scReplay.CopilotDirs = delegate { return new List<string> { cpDir }; };
+                scReplay.CustomJsonlDirs = customDir;
+                scReplay.Scan();
+                UsageSnapshot snapReplayed = scReplay.Snapshot();
+                Assert.True(scReplay.CacheHitFiles >= 3, "Cold restart with unchanged files must hit cache");
+                bool foundClineSess = false;
+                foreach (SessionCostRecord sr in snapReplayed.ExpensiveSessions)
+                {
+                    if (sr.Provider == "Cline" && sr.SessionId == "cline:task-123")
+                    {
+                        foundClineSess = true;
+                        Assert.True(sr.LastActivity > DateTime.Today || sr.LastActivity.TimeOfDay > TimeSpan.Zero,
+                            "Replayed session LastActivity must preserve timestamp instead of midnight");
+                    }
+                }
+                Assert.True(foundClineSess, "Cache replay must preserve 'cline:task-123' SessionCostRecord key");
+
+                // 4. NotifyEvents spool must preserve concurrent events without overwriting
+                NotifyEvents.TryTakeAll();
+                NotifyEvents.Write("stop", 12, 1700000001L, "s1");
+                NotifyEvents.Write("input", -1, 1700000002L, "s2");
+                List<Dictionary<string, object>> drained = NotifyEvents.TryTakeAll();
+                Assert.Equal(2, drained.Count, "NotifyEvents spool must deliver both concurrent events");
+
+                // 5. HookInstaller.Strip out-bool handles shared hook groups
+                System.Collections.ArrayList groups = new System.Collections.ArrayList();
+                Dictionary<string, object> sharedGroup = new Dictionary<string, object>();
+                sharedGroup["hooks"] = new System.Collections.ArrayList
+                {
+                    new Dictionary<string, object> { { "type", "command" }, { "command", "other-tool.exe" } },
+                    new Dictionary<string, object> { { "type", "command" }, { "command", @"C:\Apps\AIUsageWatcher.exe" }, { "args", new System.Collections.ArrayList { "--notify", "stop" } } }
+                };
+                groups.Add(sharedGroup);
+                MethodInfo miStrip = typeof(HookInstaller).GetMethod("Strip", BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(System.Collections.IList), typeof(bool).MakeByRefType() }, null);
+                object[] stripArgs = new object[] { groups, false };
+                System.Collections.ArrayList stripped = (System.Collections.ArrayList)miStrip.Invoke(null, stripArgs);
+                Assert.True((bool)stripArgs[1], "HookInstaller.Strip must report removed=true when sharing a group with another hook");
+                Assert.Equal(1, stripped.Count, "Shared group must remain with the non-widget hook intact");
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { }
+            }
+        }
+
+        public static void Test_PostAudit_Companion_UI_And_Antigravity()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "cuw_comp_ui_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                // 1. CompanionInstaller: space-containing path produces %20 URI & SyncInRoots migrates old version folder
+                string spacedRoot = Path.Combine(tmp, "User Space", "extensions");
+                string oldDir = Path.Combine(spacedRoot, "silvkn1.ai-usage-watcher-1.2.1");
+                Directory.CreateDirectory(oldDir);
+                File.WriteAllText(Path.Combine(oldDir, "package.json"), "{\"publisher\":\"silvkn1\",\"name\":\"ai-usage-watcher\",\"version\":\"1.2.1\"}");
+                File.WriteAllText(Path.Combine(oldDir, "extension.js"), "// v1.2.1");
+
+                string newPkg = "{\"publisher\":\"silvkn1\",\"name\":\"ai-usage-watcher\",\"version\":\"1.2.3\"}";
+                CompanionInstaller.SyncInRoots(new[] { spacedRoot }, newPkg, "// v1.2.3", null, null);
+                Assert.False(Directory.Exists(oldDir), "SyncInRoots must migrate & remove old versioned folder 1.2.1");
+                Assert.True(Directory.Exists(Path.Combine(spacedRoot, "silvkn1.ai-usage-watcher-1.2.3")), "SyncInRoots must create 1.2.3 folder");
+                string ej = File.ReadAllText(Path.Combine(spacedRoot, "extensions.json"));
+                Assert.True(ej.Contains("User%20Space"), "extensions.json external URI must percent-encode spaces");
+
+                // 2. AntigravityRateFetcher: missing resetTime must omit resets_at and not report IsStale=true
+                string origAgPath = Paths.AntigravityRateLimitsFile;
+                string origAgJson = File.Exists(origAgPath) ? File.ReadAllText(origAgPath) : null;
+                try
+                {
+                    Assert.True(AntigravityRateFetcher.ParseAndSaveUserStatus(
+                        "{\"userStatus\":{\"cascadeModelConfigData\":{\"clientModelConfigs\":[{\"label\":\"Gemini Flash\",\"quotaInfo\":{\"remainingFraction\":0.75}}]}}}"),
+                        "ParseAndSaveUserStatus without resetTime must succeed");
+                    RateLimitSnapshot rl = RateLimitReader.Read();
+                    Assert.True(rl.AntigravityFiveHour.Available && !rl.AntigravityFiveHour.IsStale,
+                        "Antigravity window without resetTime must not become permanently IsStale");
+                }
+                finally
+                {
+                    try
+                    {
+                        if (origAgJson != null) AtomicFile.Write(origAgPath, origAgJson);
+                        else if (File.Exists(origAgPath)) File.Delete(origAgPath);
+                    }
+                    catch { }
+                }
+
+                // 3. FloatingForm: Cline card must NOT display Claude's session dot
+                using (FloatingForm ff = new FloatingForm())
+                {
+                    SessionStatusSummary sess = new SessionStatusSummary { ClaudeRunning = true, ClaudeConfirm = true, ClaudeDone = true };
+                    Type cardColType = typeof(FloatingForm).GetNestedType("CardCol", BindingFlags.NonPublic);
+                    object clineCol = Activator.CreateInstance(cardColType);
+                    cardColType.GetField("Title").SetValue(clineCol, "Cline");
+                    object claudeCol = Activator.CreateInstance(cardColType);
+                    cardColType.GetField("Title").SetValue(claudeCol, "Claude Code");
+                    MethodInfo miFlags = typeof(FloatingForm).GetMethod("GetProviderSessionFlags", BindingFlags.NonPublic | BindingFlags.Static);
+                    object[] clineArgs = new object[] { clineCol, sess, false, false, false };
+                    miFlags.Invoke(null, clineArgs);
+                    Assert.False((bool)clineArgs[2] || (bool)clineArgs[3] || (bool)clineArgs[4],
+                        "Cline pill must not display Claude session flags");
+
+                    object[] claudeArgs = new object[] { claudeCol, sess, false, false, false };
+                    miFlags.Invoke(null, claudeArgs);
+                    Assert.True((bool)claudeArgs[2] && (bool)claudeArgs[3] && (bool)claudeArgs[4],
+                        "Claude card must still display Claude session flags");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { }
+            }
+        }
     }
 
     public static class TestRunner

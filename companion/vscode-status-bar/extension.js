@@ -96,7 +96,16 @@ function updateStatusBar() {
         const parts = [];
         const md = new vscode.MarkdownString();
         md.isTrusted = false;
-        md.appendMarkdown('### 📊 AI Usage Watcher Status\n\n');
+        let isStale = false;
+        if (typeof data.updated_at === 'string') {
+            const updatedMs = Date.parse(data.updated_at);
+            if (!isNaN(updatedMs) && (Date.now() - updatedMs) > 5 * 60 * 1000) {
+                isStale = true;
+            }
+        }
+        md.appendMarkdown(isStale
+            ? '### 📊 AI Usage Watcher Status *(stale >5m)*\n\n'
+            : '### 📊 AI Usage Watcher Status\n\n');
 
         if (typeof data.claude_5h_percent === 'number') {
             parts.push(`C: ${Math.round(data.claude_5h_percent)}%`);
@@ -133,6 +142,12 @@ function updateStatusBar() {
         }
         if (data.opencode_today_tokens > 0 || data.opencode_today_cost_usd > 0) {
             md.appendMarkdown(`- **OpenCode Today**: $${Number(data.opencode_today_cost_usd || 0).toFixed(2)} (${formatTokens(data.opencode_today_tokens || 0)} tokens)\n`);
+        }
+        if (data.cline_today_tokens > 0 || data.cline_today_cost_usd > 0) {
+            md.appendMarkdown(`- **Cline Today**: $${Number(data.cline_today_cost_usd || 0).toFixed(2)} (${formatTokens(data.cline_today_tokens || 0)} tokens)\n`);
+        }
+        if (data.copilot_today_tokens > 0 || data.copilot_today_cost_usd > 0) {
+            md.appendMarkdown(`- **Copilot Today**: $${Number(data.copilot_today_cost_usd || 0).toFixed(2)} (${formatTokens(data.copilot_today_tokens || 0)} tokens)\n`);
         }
 
         if (data.today_cost_formatted) {
@@ -174,7 +189,8 @@ function updateStatusBar() {
 
         md.appendMarkdown('\n---\n*Click for Quick Actions menu*');
 
-        statusBarItem.text = `$(dashboard) ${parts.join(' | ') || 'AI Active'}`;
+        const summary = parts.join(' | ') || 'AI Active';
+        statusBarItem.text = `$(dashboard) ${summary}${isStale ? ' (stale)' : ''}`;
         statusBarItem.tooltip = md;
         statusBarItem.show();
     } catch (err) {
@@ -182,6 +198,10 @@ function updateStatusBar() {
         statusBarItem.tooltip = `Failed to read status: ${err.message}`;
         statusBarItem.show();
     }
+}
+
+function fmtOptPct(val) {
+    return typeof val === 'number' ? `${val}%` : 'n/a';
 }
 
 function buildStatusClipboardSummary() {
@@ -192,9 +212,9 @@ function buildStatusClipboardSummary() {
     const d = JSON.parse(raw);
     if (!d || typeof d !== 'object') return 'AI Usage Watcher: invalid status data.';
     const lines = ['AI Usage Watcher Summary'];
-    if (typeof d.claude_5h_percent === 'number') lines.push(`- Claude: 5h ${d.claude_5h_percent}% | 7d ${d.claude_7d_percent ?? 'n/a'}%`);
-    if (typeof d.antigravity_5h_percent === 'number') lines.push(`- Antigravity: 5h ${d.antigravity_5h_percent}% | 7d ${d.antigravity_7d_percent ?? 'n/a'}%`);
-    if (typeof d.codex_5h_percent === 'number') lines.push(`- Codex: 5h ${d.codex_5h_percent}% | 7d ${d.codex_7d_percent ?? 'n/a'}%`);
+    if (typeof d.claude_5h_percent === 'number') lines.push(`- Claude: 5h ${d.claude_5h_percent}% | 7d ${fmtOptPct(d.claude_7d_percent)}`);
+    if (typeof d.antigravity_5h_percent === 'number') lines.push(`- Antigravity: 5h ${d.antigravity_5h_percent}% | 7d ${fmtOptPct(d.antigravity_7d_percent)}`);
+    if (typeof d.codex_5h_percent === 'number') lines.push(`- Codex: 5h ${d.codex_5h_percent}% | 7d ${fmtOptPct(d.codex_7d_percent)}`);
     if (d.today_cost_formatted) lines.push(`- Today: ${d.today_cost_formatted} (${formatTokens(d.today_tokens || 0)} tokens)`);
     if (d.last_active_project) lines.push(`- Project: ${d.last_active_project}`);
     return lines.join('\n');
@@ -230,6 +250,8 @@ function activate(context) {
             { label: '$(terminal) Open Terminal in Active Project', description: 'Launch terminal in latest active directory', action: 'open_terminal' },
             { label: '$(check) Mark Sessions Checked (? / ✓)', description: 'Clear finished & confirmation badges on widget', action: 'ack_sessions' },
             { label: '$(layout) Toggle Compact / Full Mode', description: 'Switch floating pill & card view', action: 'toggle_compact' },
+            { label: '$(eye) Toggle Zen Mode', description: 'Switch card-only HUD view', action: 'toggle_zen' },
+            { label: '$(gear) Open Widget Settings', description: 'Open desktop Settings dialog', action: 'open_settings' },
             { label: '$(clippy) Copy Status Summary', description: 'Copy quota & today cost to clipboard', action: 'copy_local' },
             { label: '$(terminal) Copy /compact Command', description: 'Copy /compact for long AI sessions', action: 'copy_compact' },
             { label: '$(json) Open Raw Status JSON', description: 'Inspect status.json in editor', action: 'open_json' }
@@ -257,9 +279,11 @@ function activate(context) {
     let watchedTarget = null;
     function bindWatcher() {
         const targetPath = getStatusFilePath();
-        const watchTarget = fs.existsSync(targetPath) ? targetPath : path.dirname(targetPath);
-        const isHome = watchTarget === os.homedir();
-        if (isHome) return; // Avoid high-churn fs.watch on %USERPROFILE% before status file exists.
+        const dirPath = path.dirname(targetPath);
+        const isHome = dirPath === os.homedir();
+        // Watch parent directory when dedicated app folder exists so Windows File.Replace swaps don't sever fs.watch.
+        const watchTarget = !isHome ? dirPath : (fs.existsSync(targetPath) ? targetPath : null);
+        if (!watchTarget) return;
         if (fileWatcher && watchedTarget === watchTarget) return;
         if (fileWatcher) {
             try { fileWatcher.close(); } catch (e) {}
@@ -268,10 +292,15 @@ function activate(context) {
         try {
             if (fs.existsSync(watchTarget)) {
                 watchedTarget = watchTarget;
+                const baseName = path.basename(targetPath).toLowerCase();
                 fileWatcher = fs.watch(watchTarget, (event, filename) => {
-                    if (!filename || (filename.indexOf('status') !== -1 && !filename.endsWith('.tmp'))) {
+                    if (!filename || (filename.toLowerCase() === baseName) ||
+                        (filename.indexOf('status') !== -1 && !filename.endsWith('.tmp'))) {
                         if (watchDebounce) clearTimeout(watchDebounce);
                         watchDebounce = setTimeout(updateStatusBar, 120);
+                        if (event === 'rename' && watchTarget === targetPath) {
+                            watchedTarget = null;
+                        }
                     }
                 });
                 fileWatcher.on('error', () => {

@@ -205,6 +205,7 @@ namespace ClaudeUsageWidget
             if (hwnd == IntPtr.Zero) return;
             try
             {
+                DarkUi.TitleBar(hwnd, isDark);
                 bool win11_22h2 = IsWindows11 && Environment.OSVersion.Version.Build >= 22621;
                 if (string.IsNullOrEmpty(type) || type == "solid" || type == "none")
                 {

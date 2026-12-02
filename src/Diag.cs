@@ -72,7 +72,7 @@ namespace ClaudeUsageWidget
             b.AppendLine("alerts: " + YesNo(cfg.AlertsEnabled) + " thresholds=" + cfg.AlertThresholds + " resetNotify=" + YesNo(cfg.ResetNotify)
                 + " budgetDaily=" + (cfg.BudgetDaily > 0 ? "set" : "off") + " budgetMonthly=" + (cfg.BudgetMonthly > 0 ? "set" : "off"));
             b.AppendLine("data: projects=" + YesNo(cfg.ShowProjects) + " wsl=" + YesNo(cfg.ScanWsl)
-                + " extraFolders=" + (string.IsNullOrWhiteSpace(cfg.ExtraClaudeDirs) ? 0 : cfg.ExtraClaudeDirs.Split(';').Length)
+                + " extraFolders=" + (string.IsNullOrWhiteSpace(cfg.ExtraClaudeDirs) ? 0 : cfg.ExtraClaudeDirs.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Length)
                 + " hotkey=" + YesNo(cfg.HotkeyEnabled) + " historyStored=" + historyDaysStored + " days");
             string ollamaState = !cfg.OllamaEnabled ? "off" :
                 ("on:" + cfg.OllamaPort + (OllamaProbe.Current != null && OllamaProbe.Current.Online
@@ -82,7 +82,7 @@ namespace ClaudeUsageWidget
             b.AppendLine("providers: claude=" + YesNo(cfg.ScanClaude) + " gemini=" + YesNo(cfg.ScanGemini) + " codex=" + YesNo(cfg.ScanCodex)
                 + " geminiCli=" + YesNo(cfg.ScanGeminiCli) + " opencode=" + YesNo(cfg.ScanOpenCode)
                 + " cline=" + YesNo(cfg.ScanCline) + " copilot=" + YesNo(cfg.ScanCopilot)
-                + " customJsonl=" + (string.IsNullOrWhiteSpace(cfg.CustomJsonlDirs) ? 0 : cfg.CustomJsonlDirs.Split(';').Length)
+                + " customJsonl=" + (string.IsNullOrWhiteSpace(cfg.CustomJsonlDirs) ? 0 : cfg.CustomJsonlDirs.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Length)
                 + " sqliteMissingCli=" + YesNo(u != null && u.OpenCodeSqliteMissingCli)
                 + " ollama=" + ollamaState);
             b.AppendLine("features: cardLayout=" + (cfg.CardLayout ?? "auto") + " miniPill=" + (cfg.MiniPillMode ?? "all")

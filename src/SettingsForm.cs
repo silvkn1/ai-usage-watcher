@@ -105,7 +105,7 @@ namespace ClaudeUsageWidget
             AutoScaleDimensions = new SizeF(96f, 96f);
             Font = (_baseFont = new Font("Segoe UI", 9f));
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            ClientSize = new Size(700, Math.Min(560, Math.Max(380, wa.Height - 140)));
+            ClientSize = new Size(Math.Min(780, Math.Max(620, wa.Width - 60)), Math.Min(560, Math.Max(380, wa.Height - 140)));
 
             SuspendLayout();
             _tabStrip.SuspendLayout();
@@ -157,6 +157,16 @@ namespace ClaudeUsageWidget
             }
         }
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int maxW = Math.Max(320, wa.Width - 40);
+            int maxH = Math.Max(320, wa.Height - 40);
+            if (Width > maxW || Height > maxH)
+                Size = new Size(Math.Min(Width, maxW), Math.Min(Height, maxH));
+        }
+
         // ---------------- tab ----------------
         private Font _tabFont, _headFont;
 
@@ -169,7 +179,7 @@ namespace ClaudeUsageWidget
             TableLayoutPanel t = new TableLayoutPanel();
             t.ColumnCount = 2; t.AutoSize = true; t.AutoSizeMode = AutoSizeMode.GrowAndShrink; t.Dock = DockStyle.Top;
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 350));
             page.Controls.Add(t);
             page.ResumeLayout(false);
             _content.Controls.Add(page);
@@ -211,7 +221,14 @@ namespace ClaudeUsageWidget
                     case 4: BuildProbe(t); break;
                     case 5: BuildAdmin(t); break;
                 }
-                if (i > 0) ThemeControls(page);
+                if (i > 0)
+                {
+                    ThemeControls(page);
+                    float sfX = CurrentAutoScaleDimensions.Width / 96f;
+                    float sfY = CurrentAutoScaleDimensions.Height / 96f;
+                    if (sfX > 1.01f || sfY > 1.01f)
+                        t.Scale(new SizeF(sfX > 1.01f ? sfX : 1f, sfY > 1.01f ? sfY : 1f));
+                }
                 if (_i18nCaptured)
                     CaptureControlI18n(page, GetI18nRev());
             }
@@ -723,6 +740,56 @@ namespace ClaudeUsageWidget
             _probeModel.Items.AddRange(new object[] { "claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-4-6" });
             _probeModel.Text = string.IsNullOrEmpty(_cfg.ProbeModel) ? "claude-haiku-5-5" : _cfg.ProbeModel;
             AddRow(t, L.T("set.probe.model"), _probeModel);
+
+            Button btnTestProbe = new Button { Text = L.T("set.probe.test"), AutoSize = true, Margin = new Padding(0) };
+            Label lblTestProbe = new Label { AutoSize = true, Tag = "dim", MaximumSize = new Size(340, 0), Margin = new Padding(0, 4, 0, 0) };
+            btnTestProbe.Click += async delegate
+            {
+                string m = (_probeModel.Text ?? "").Trim();
+                if (m.Length == 0) m = "claude-haiku-5-5";
+                if (!CliProbe.IsValidModelName(m))
+                {
+                    lblTestProbe.Text = L.T("msg.probe.model_invalid");
+                    return;
+                }
+                btnTestProbe.Enabled = false;
+                lblTestProbe.Text = L.T("set.probe.testing");
+                string rl = null;
+                string perr = null;
+                try
+                {
+                    perr = await System.Threading.Tasks.Task.Run(delegate
+                    {
+                        string outRl;
+                        string r = CliProbe.Run(m, out outRl);
+                        rl = outRl;
+                        return r;
+                    });
+                }
+                catch (Exception ex) { perr = ex.Message; }
+                if (IsDisposed) return;
+                btnTestProbe.Enabled = true;
+                if (perr != null)
+                {
+                    lblTestProbe.Text = perr;
+                }
+                else
+                {
+                    Dictionary<string, object> parsed = null;
+                    try { parsed = J.Parse(rl); } catch { }
+                    string s5 = L.T("na"), s7 = L.T("na");
+                    Dictionary<string, object> w5 = J.Obj(parsed, "five_hour");
+                    Dictionary<string, object> w7 = J.Obj(parsed, "seven_day");
+                    if (w5 != null && !double.IsNaN(J.Num(w5, "used_percentage"))) s5 = ((int)Math.Round(J.Num(w5, "used_percentage"))) + "%";
+                    if (w7 != null && !double.IsNaN(J.Num(w7, "used_percentage"))) s7 = ((int)Math.Round(J.Num(w7, "used_percentage"))) + "%";
+                    lblTestProbe.Text = L.T("set.probe.ok", s5, s7);
+                }
+            };
+            FlowLayoutPanel testProbePanel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 2, 0, 4) };
+            testProbePanel.Controls.Add(btnTestProbe);
+            testProbePanel.Controls.Add(lblTestProbe);
+            t.Controls.Add(new Label()); t.Controls.Add(testProbePanel);
+
             AddNote(t, L.T("set.probe.note"), "dim");
 
             AddCheck(t, _mirror, L.T("set.mirror"), _cfg.MirrorEnabled);
@@ -900,7 +967,7 @@ namespace ClaudeUsageWidget
             }
             foreach (KeyValuePair<string, string[]> kv in L.All)
             {
-                if (kv.Key.StartsWith("set.") || kv.Key.StartsWith("backdrop.") || kv.Key.StartsWith("btn."))
+                if (kv.Key.StartsWith("set.") || kv.Key.StartsWith("backdrop.") || kv.Key.StartsWith("btn.") || kv.Key.StartsWith("tab."))
                 {
                     string t = L.T(kv.Key);
                     if (!string.IsNullOrEmpty(t)) rev[t] = kv.Key;
@@ -1096,7 +1163,7 @@ namespace ClaudeUsageWidget
             }
             if (_tabBuilt[1])
             {
-                try { Autostart.Set(_auto.Checked); } catch (Exception ex) { Log.Write("autostart", ex); }
+                if (!Paths.Portable) try { Autostart.Set(_auto.Checked); } catch (Exception ex) { Log.Write("autostart", ex); }
                 _cfg.ShowFloating = _showFloat.Checked;
                 _cfg.AlwaysOnTop = _onTop.Checked;
                 _cfg.HideOnFullscreen = _hideFs.Checked;
@@ -1287,8 +1354,22 @@ namespace ClaudeUsageWidget
 
         private void SyncControlsFromConfig()
         {
+            _lang.Items.Clear();
+            _langCodes.Clear();
+            _lang.Items.Add("English"); _langCodes.Add("en");
+            _lang.Items.Add("Bahasa Indonesia"); _langCodes.Add("id");
+            foreach (LangPackInfo p in LangPacks.Discover()) { _lang.Items.Add(p.Name); _langCodes.Add(p.Code); }
             int li = _langCodes.IndexOf(_cfg.Language);
             _lang.SelectedIndex = li >= 0 ? li : 0;
+
+            _monitor.Items.Clear();
+            _monitorNames.Clear();
+            _monitor.Items.Add(L.T("monitor.primary")); _monitorNames.Add("");
+            foreach (Screen s in Screen.AllScreens)
+            {
+                _monitor.Items.Add(L.T("monitor.item", s.DeviceName.TrimStart('\\', '.'), s.Bounds.Width, s.Bounds.Height));
+                _monitorNames.Add(s.DeviceName);
+            }
             _theme.SelectedIndex = _cfg.Theme == "light" ? 1 : (_cfg.Theme == "system" ? 2 : 0);
             _opacity.Value = Math.Max(30, Math.Min(100, _cfg.OpacityPercent));
             _opacityLbl.Text = L.T("set.opacity", _opacity.Value);

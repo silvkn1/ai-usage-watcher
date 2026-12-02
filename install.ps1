@@ -15,7 +15,8 @@ param(
     [switch]$NoShortcut
 )
 $ErrorActionPreference = 'Stop'
-$src = $PSScriptRoot
+$ProgressPreference = 'SilentlyContinue'
+$src = [IO.Path]::GetFullPath($PSScriptRoot)
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $files = 'AIUsageWatcher.exe', 'cuw-statusline.sh', 'cuw-statusline.ps1', 'install-statusline.ps1', 'uninstall.ps1', 'README.md'
 
@@ -31,14 +32,22 @@ if ($procs) {
 }
 
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
-foreach ($f in $files) { Copy-Item (Join-Path $src $f) (Join-Path $InstallDir $f) -Force }
-Copy-Item (Join-Path $InstallDir 'AIUsageWatcher.exe') (Join-Path $InstallDir 'ClaudeUsageWidget.exe') -Force
-$compSrc = Join-Path $src 'companion'
-if (Test-Path $compSrc) { Copy-Item -Path $compSrc -Destination $InstallDir -Recurse -Force }
+$sameDir = $src.TrimEnd('\') -ieq $InstallDir.TrimEnd('\')
+if (-not $sameDir) {
+    foreach ($f in $files) { Copy-Item (Join-Path $src $f) (Join-Path $InstallDir $f) -Force }
+    $compSrc = Join-Path $src 'companion'
+    $compDst = Join-Path $InstallDir 'companion'
+    if (Test-Path $compDst) { Remove-Item $compDst -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $compSrc) { Copy-Item -Path $compSrc -Destination $InstallDir -Recurse -Force }
+}
+$legacyExe = Join-Path $InstallDir 'ClaudeUsageWidget.exe'
+if (Test-Path $legacyExe) { Remove-Item $legacyExe -Force -ErrorAction SilentlyContinue }
 $exe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'AIUsageWatcher.exe'))
 Write-Host "Terpasang di: $InstallDir"
 
 if (-not $NoShortcut) {
+    $legacyLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Claude Usage Widget.lnk'
+    if (Test-Path $legacyLnk) { Remove-Item $legacyLnk -Force -ErrorAction SilentlyContinue }
     $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'AI Usage Watcher.lnk'
     $ws = New-Object -ComObject WScript.Shell
     $s = $ws.CreateShortcut($lnk)

@@ -26,11 +26,14 @@ namespace ClaudeUsageWidget
         private readonly FloatingForm _float;
         private readonly ContextMenuStrip _menu;
         private readonly System.Windows.Forms.Timer _tick, _debounce, _fsTimer;
-        private System.Windows.Forms.Timer _updateTimer;
+        private System.Windows.Forms.Timer _updateTimer, _altHoverTimer;
         private FileSystemWatcher _logWatcher, _appWatcher, _geminiWatcher, _codexWatcher, _hooksWatcher, _gemCliWatcher;
         private readonly SynchronizationContext _ui;
         private volatile bool _disposed;
         private bool _exiting, _companionBusy, _settingsAppliedInDialog;
+        private ProjectExplorerForm _explorerDlg;
+        private SetupWizardForm _wizardDlg;
+        private Form _aboutDlg;
 
         private void PostUi(Action action)
         {
@@ -73,6 +76,7 @@ namespace ClaudeUsageWidget
             _miSettings.Text = L.T("tray.settings");
             if (_miUpdate != null) _miUpdate.Text = L.T("tray.update");
             if (_miAbout != null) _miAbout.Text = L.T("tray.about");
+            if (_miProjects != null) _miProjects.Text = L.T("tray.projects");
             if (_miCompanion != null) _miCompanion.Text = L.T("tray.companion");
             _miData.Text = L.T("tray.datafolder");
             _miCsv.Text = L.T("tray.exportcsv");
@@ -194,11 +198,14 @@ namespace ClaudeUsageWidget
             {
                 CheckForeground();
                 CheckSystemTheme();
-                bool altHover = _cfg.ClickThrough && !_cfg.DockTop && _float.Visible &&
-                                (Control.ModifierKeys & Keys.Alt) != 0 && _float.Bounds.Contains(Cursor.Position);
-                _float.SetTempInteractive(altHover);
+                UpdateAltHoverState();
             };
             _fsTimer.Start();
+
+            _altHoverTimer = new System.Windows.Forms.Timer();
+            _altHoverTimer.Interval = 150;
+            _altHoverTimer.Tick += delegate { UpdateAltHoverState(); };
+            SyncAltHoverTimer();
 
             _tick = new System.Windows.Forms.Timer();
             _tick.Interval = 60 * 1000;
@@ -258,11 +265,6 @@ namespace ClaudeUsageWidget
         }
 
         // ---------------- jendela detail di atas ikon tray ----------------
-        [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
-        [StructLayout(LayoutKind.Sequential)] private struct NOTIFYICONIDENTIFIER { public uint cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
-        private static readonly System.Reflection.FieldInfo NiWindow = typeof(NotifyIcon).GetField("window", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        private static readonly System.Reflection.FieldInfo NiId = typeof(NotifyIcon).GetField("id", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-
         private FloatingForm _popup;
         private Rectangle _popupAnchor;
         private DateTime _popupHiddenAt = DateTime.MinValue;
@@ -294,6 +296,7 @@ namespace ClaudeUsageWidget
             _popup.SetData(BuildVm());
             PositionPopup();
             _popup.Show();
+            PositionPopup();   // re-anchor if Show() across monitors triggered WM_DPICHANGED resize
             _popup.Activate();
         }
 
@@ -305,29 +308,11 @@ namespace ClaudeUsageWidget
             _popup = null;
         }
 
-        /// <summary>Posisi ikon tray yang diklik; bila tak tersedia, sekitar kursor saat klik.</summary>
+        /// <summary>Posisi klik di area ikon tray dari posisi kursor saat ikon diklik.</summary>
         private Rectangle TrayIconRect()
         {
             Point c = Cursor.Position;
-            Rectangle fallback = new Rectangle(c.X - 8, c.Y - 8, 16, 16);
-            try
-            {
-                NativeWindow w = NiWindow == null ? null : NiWindow.GetValue(_tray) as NativeWindow;
-                if (w == null || NiId == null) return fallback;
-                NOTIFYICONIDENTIFIER nid = new NOTIFYICONIDENTIFIER();
-                nid.cbSize = (uint)Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER));
-                nid.hWnd = w.Handle;
-                nid.uID = (uint)(int)NiId.GetValue(_tray);
-                RECT r;
-                if (Shell_NotifyIconGetRect(ref nid, out r) == 0)
-                {
-                    Rectangle rect = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
-                    bool near = Math.Abs(rect.Left + rect.Width / 2 - c.X) < 300 && Math.Abs(rect.Top + rect.Height / 2 - c.Y) < 200;
-                    if (rect.Width > 0 && rect.Height > 0 && near) return rect;   // ikon di overflow bisa memberi posisi jauh dari klik
-                }
-            }
-            catch (Exception ex) { Log.Write("trayrect", ex); }
-            return fallback;
+            return new Rectangle(c.X - 8, c.Y - 8, 16, 16);
         }
 
         /// <summary>Taskbar di bawah: popup menempel tepat di atasnya, dipusatkan pada ikon. Taskbar di sisi lain: di sisi dalamnya.</summary>
@@ -475,10 +460,15 @@ namespace ClaudeUsageWidget
         private DateTime _lastNotifyAt = DateTime.MinValue;
         private string _lastNotifyKind;
 
-        /// <summary>Peristiwa dari hook Claude Code (notify.json): respons panjang selesai, atau Claude butuh input.</summary>
+        /// <summary>Peristiwa dari hook Claude Code (notify*.json): respons panjang selesai, atau Claude butuh input.</summary>
         private void HandleNotify()
         {
-            Dictionary<string, object> e = NotifyEvents.TryTake();
+            List<Dictionary<string, object>> events = NotifyEvents.TryTakeAll();
+            for (int i = 0; i < events.Count; i++) ProcessNotifyEvent(events[i]);
+        }
+
+        private void ProcessNotifyEvent(Dictionary<string, object> e)
+        {
             if (e == null) return;
             string kind = J.Str(e, "kind");
             string sid = J.Str(e, "sid");
@@ -791,6 +781,9 @@ namespace ClaudeUsageWidget
                 }
                 MenuTheme.Apply(sm);
                 _sessionJumpMenu = sm;
+                FloatingForm ownerForm = anchor as FloatingForm;
+                if (ownerForm != null) ownerForm.SuppressDismiss = true;
+                sm.Closed += delegate { if (ownerForm != null) ownerForm.SuppressDismiss = false; };
                 sm.Show(anchor, loc);
             }
             catch (Exception ex) { Log.Write("sess.menu", ex); }
@@ -989,6 +982,7 @@ namespace ClaudeUsageWidget
             // Pengaturan & Umum
             _miSettings = new ToolStripMenuItem(L.T("tray.settings"), null, delegate { OpenSettings(); });
             _miAutostart = new ToolStripMenuItem(L.T("tray.autostart"), null, delegate { ToggleAutostart(); });
+            if (Paths.Portable) _miAutostart.Enabled = false;
             try { _miAutostart.Checked = Autostart.IsEnabled; } catch { }
             _miExit = new ToolStripMenuItem(L.T("tray.exit"), null, delegate { ExitThread(); });
 
@@ -1239,11 +1233,28 @@ namespace ClaudeUsageWidget
             ApplyVisibility();
         }
 
+        private void UpdateAltHoverState()
+        {
+            if (_float == null || _float.IsDisposed) return;
+            bool altHover = _cfg.ClickThrough && !_cfg.DockTop && _float.Visible &&
+                            (Control.ModifierKeys & Keys.Alt) != 0 && _float.Bounds.Contains(Cursor.Position);
+            _float.SetTempInteractive(altHover);
+        }
+
+        private void SyncAltHoverTimer()
+        {
+            if (_altHoverTimer == null) return;
+            bool needFast = _cfg.ClickThrough && !_cfg.DockTop && _float != null && !_float.IsDisposed && _float.Visible;
+            if (needFast && !_altHoverTimer.Enabled) _altHoverTimer.Start();
+            else if (!needFast && _altHoverTimer.Enabled) _altHoverTimer.Stop();
+        }
+
         private void ApplyVisibility()
         {
             bool show = _cfg.ShowFloating && !_hiddenByFs;
-            if (show == _float.Visible) return;
+            if (show == _float.Visible) { SyncAltHoverTimer(); return; }
             if (show) { _float.Show(); ApplyTopMost(true); } else _float.Hide();
+            SyncAltHoverTimer();
         }
 
         private void ApplyTopMost(bool reassert)
@@ -1395,10 +1406,12 @@ namespace ClaudeUsageWidget
             _float.ClickThrough = on;
             _miClickThrough.Checked = on;
             _cfg.Save();
+            SyncAltHoverTimer();
         }
 
         private void ToggleAutostart()
         {
+            if (Paths.Portable) return;
             try { Autostart.Set(!Autostart.IsEnabled); _miAutostart.Checked = Autostart.IsEnabled; }
             catch (Exception ex) { Log.Write("autostart", ex); MessageBox.Show(L.T("msg.autostartfail"), L.AppName); }
         }
@@ -1434,20 +1447,31 @@ namespace ClaudeUsageWidget
             _cfg.DockTop = on;
             _cfg.Save();
             ApplyTopMost(true);
+            SyncAltHoverTimer();
         }
 
         private void OpenProjectExplorer()
         {
+            if (_explorerDlg != null && !_explorerDlg.IsDisposed && _explorerDlg.Visible)
+            {
+                _explorerDlg.Activate();
+                return;
+            }
             try
             {
                 using (ProjectExplorerForm dlg = new ProjectExplorerForm(_usage, _history, _cfg.BudgetDaily, _cfg.BudgetMonthly, _history.MonthToDateCost(DateTime.Now)))
                 {
+                    _explorerDlg = dlg;
                     dlg.ShowDialog();
                 }
             }
             catch (Exception ex)
             {
                 Log.Write("project.explorer", ex);
+            }
+            finally
+            {
+                _explorerDlg = null;
             }
         }
 
@@ -1501,10 +1525,23 @@ namespace ClaudeUsageWidget
 
         private void ShowWizard()
         {
-            string oldEdge = _cfg.DockEdge, oldMonitor = _cfg.DockMonitor;
-            using (SetupWizardForm wiz = new SetupWizardForm(_cfg))
+            if (_wizardDlg != null && !_wizardDlg.IsDisposed && _wizardDlg.Visible)
             {
-                if (wiz.ShowDialog() != DialogResult.OK) return;
+                _wizardDlg.Activate();
+                return;
+            }
+            string oldEdge = _cfg.DockEdge, oldMonitor = _cfg.DockMonitor;
+            try
+            {
+                using (SetupWizardForm wiz = new SetupWizardForm(_cfg))
+                {
+                    _wizardDlg = wiz;
+                    if (wiz.ShowDialog() != DialogResult.OK) return;
+                }
+            }
+            finally
+            {
+                _wizardDlg = null;
             }
             ApplyConfigChanges(oldEdge, oldMonitor);
             ShowBalloon(L.T("wizard.done.tip"), ToolTipIcon.Info);
@@ -1512,6 +1549,11 @@ namespace ClaudeUsageWidget
 
         private void ShowAbout()
         {
+            if (_aboutDlg != null && !_aboutDlg.IsDisposed && _aboutDlg.Visible)
+            {
+                _aboutDlg.Activate();
+                return;
+            }
             try
             {
                 string repoUrl = "https://github.com/" + AutoUpdater.DefaultRepo;
@@ -1519,6 +1561,7 @@ namespace ClaudeUsageWidget
                 using (Font dlgFont = new Font("Segoe UI", 9f))
                 using (Font titleFont = new Font("Segoe UI", 12f, FontStyle.Bold))
                 {
+                    _aboutDlg = dlg;
                     Bitmap logoBmp = null;
                     try
                     {
@@ -1601,6 +1644,10 @@ namespace ClaudeUsageWidget
             {
                 Log.Write("about", ex);
             }
+            finally
+            {
+                _aboutDlg = null;
+            }
         }
 
         private void ApplyConfigChanges(string oldEdge, string oldMonitor)
@@ -1665,6 +1712,8 @@ namespace ClaudeUsageWidget
             ApplyOpacity();
             _float.ClickThrough = _cfg.ClickThrough;
             _miClickThrough.Checked = _cfg.ClickThrough;
+            SyncAltHoverTimer();
+            if (!_cfg.ProbeEnabled) _probeFailed = null;
             Opts.ShowRemaining = _cfg.ShowRemaining;
             _miRemaining.Checked = _cfg.ShowRemaining;
             _miShow.Checked = _cfg.ShowFloating;
@@ -1732,7 +1781,8 @@ namespace ClaudeUsageWidget
                 {
                     if (string.Equals(e.Name, "ratelimits.json", StringComparison.OrdinalIgnoreCase))
                         PostUi(delegate { ReloadLimits(); });
-                    else if (string.Equals(e.Name, "notify.json", StringComparison.OrdinalIgnoreCase))
+                    else if (e.Name != null && e.Name.StartsWith("notify", StringComparison.OrdinalIgnoreCase) &&
+                             e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                         PostUi(delegate { HandleNotify(); });
                     else if (string.Equals(e.Name, "command.json", StringComparison.OrdinalIgnoreCase))
                         PostUi(delegate { HandleExternalCommand(); });
@@ -2230,30 +2280,13 @@ namespace ClaudeUsageWidget
             SetTrayTip(Tooltip());
         }
 
-        // NotifyIcon.Text dibatasi 63 karakter oleh .NET Framework, padahal API Windows mendukung 127. Batas diperluas dengan
-        // mengisi field privat lalu memperbarui ikon (cara yang umum dipakai di .NET Framework 4.x). Bila gagal: kembali ke 63.
-        private const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-        private static readonly System.Reflection.FieldInfo NiText = typeof(NotifyIcon).GetField("text", Priv);
-        private static readonly System.Reflection.FieldInfo NiAdded = typeof(NotifyIcon).GetField("added", Priv);
-        private static readonly System.Reflection.MethodInfo NiUpdate = typeof(NotifyIcon).GetMethod("UpdateIcon", Priv);
-        private static readonly bool LongTipOk = NiText != null && NiAdded != null && NiUpdate != null;
-
-        private string Tooltip() { return TrayText.Tooltip(_limits, _usage, _probeFailed, LongTipOk ? 127 : 63, _cfg.ScanClaude, _cfg.ScanGemini, _cfg.ScanCodex); }
+        private string Tooltip() { return TrayText.Tooltip(_limits, _usage, _probeFailed, 63, _cfg.ScanClaude, _cfg.ScanGemini, _cfg.ScanCodex); }
 
         private void SetTrayTip(string text)
         {
-            if (text.Length <= 63) { _tray.Text = text; return; }
-            if (LongTipOk)
-            {
-                try
-                {
-                    NiText.SetValue(_tray, text);
-                    if ((bool)NiAdded.GetValue(_tray)) NiUpdate.Invoke(_tray, new object[] { true });
-                    return;
-                }
-                catch (Exception ex) { Log.Write("tray.tip", ex); }
-            }
-            _tray.Text = text.Substring(0, 62) + "…";
+            if (string.IsNullOrEmpty(text)) text = "";
+            if (text.Length > 63) text = text.Substring(0, 62) + "…";
+            _tray.Text = text;
         }
 
         // ---------------- auto updater ----------------
@@ -2390,6 +2423,7 @@ namespace ClaudeUsageWidget
                 _tick.Stop(); _tick.Dispose();
                 _debounce.Stop(); _debounce.Dispose();
                 _fsTimer.Stop(); _fsTimer.Dispose();
+                if (_altHoverTimer != null) { _altHoverTimer.Stop(); _altHoverTimer.Dispose(); _altHoverTimer = null; }
                 if (_updateTimer != null) { _updateTimer.Stop(); _updateTimer.Dispose(); _updateTimer = null; }
                 if (_prewarmTimer != null) { _prewarmTimer.Stop(); _prewarmTimer.Dispose(); _prewarmTimer = null; }
                 if (_settingsForm != null && !_settingsForm.IsDisposed) { _settingsForm.Dispose(); _settingsForm = null; }

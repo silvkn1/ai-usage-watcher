@@ -36,11 +36,8 @@ namespace ClaudeUsageWidget
 
         private static HttpClient CreateHttpClient()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            // Disable automatic redirects so every hop is validated against IsTrustedUpdateUrl before connecting.
-            HttpClientHandler handler = new HttpClientHandler { AllowAutoRedirect = false };
-            HttpClient c = new HttpClient(handler);
-            c.Timeout = TimeSpan.FromMinutes(3);
+            // Disable automatic redirects and default credentials; every hop is validated against IsTrustedUpdateUrl.
+            HttpClient c = HttpHelper.CreateClient(TimeSpan.FromMinutes(3), false, true);
             c.DefaultRequestHeaders.Add("User-Agent", "AIUsageWatcher-AutoUpdater");
             return c;
         }
@@ -202,9 +199,16 @@ namespace ClaudeUsageWidget
                                 if (IsValidHttpsUrl(cUrl)) info.ChecksumsUrl = cUrl.Trim();
                                 continue;
                             }
-                            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(name, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
                             {
                                 chosenAsset = a;
+                            }
+                            else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string prevName = chosenAsset != null && chosenAsset.ContainsKey("name") && chosenAsset["name"] != null
+                                    ? chosenAsset["name"].ToString() : "";
+                                if (!string.Equals(prevName, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
+                                    chosenAsset = a;
                             }
                             else if (chosenAsset == null && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                             {
@@ -285,8 +289,91 @@ namespace ClaudeUsageWidget
             });
         }
 
+        internal sealed class StagedAuxUpdate : IDisposable
+        {
+            public string StageDir;
+            public readonly List<KeyValuePair<string, string>> Items = new List<KeyValuePair<string, string>>();
+
+            public void Commit()
+            {
+                List<KeyValuePair<string, string>> backups = new List<KeyValuePair<string, string>>();
+                List<string> createdNew = new List<string>();
+                try
+                {
+                    for (int i = 0; i < Items.Count; i++)
+                    {
+                        string stagePath = Items[i].Key;
+                        string dest = Items[i].Value;
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        if (File.Exists(dest))
+                        {
+                            string bak = StageDir + "\\bak_" + i;
+                            File.Copy(dest, bak, true);
+                            backups.Add(new KeyValuePair<string, string>(bak, dest));
+                            File.Replace(stagePath, dest, null);
+                        }
+                        else
+                        {
+                            File.Move(stagePath, dest);
+                            createdNew.Add(dest);
+                        }
+                    }
+                }
+                catch
+                {
+                    for (int i = 0; i < createdNew.Count; i++)
+                    {
+                        try { if (File.Exists(createdNew[i])) File.Delete(createdNew[i]); } catch { }
+                    }
+                    for (int i = 0; i < backups.Count; i++)
+                    {
+                        try { File.Copy(backups[i].Key, backups[i].Value, true); } catch { }
+                    }
+                    throw;
+                }
+                finally
+                {
+                    Dispose();
+                }
+            }
+
+            public void Dispose()
+            {
+                if (!string.IsNullOrEmpty(StageDir))
+                {
+                    try { if (Directory.Exists(StageDir)) Directory.Delete(StageDir, true); } catch { }
+                    StageDir = null;
+                }
+            }
+        }
+
+        private static string DetectSingleZipRoot(ZipArchive zip)
+        {
+            string common = null;
+            foreach (ZipArchiveEntry e in zip.Entries)
+            {
+                if (string.IsNullOrEmpty(e.Name)) continue;
+                string norm = e.FullName.TrimStart('/', '\\').Replace('\\', '/');
+                int slash = norm.IndexOf('/');
+                if (slash <= 0) return "";
+                string top = norm.Substring(0, slash + 1);
+                if (common == null) common = top;
+                else if (!string.Equals(common, top, StringComparison.OrdinalIgnoreCase)) return "";
+            }
+            return common ?? "";
+        }
+
         internal static string ExtractUpdateZip(string zipPath, string targetExePath, string targetDir)
         {
+            StagedAuxUpdate aux;
+            string exe = ExtractUpdateZip(zipPath, targetExePath, targetDir, out aux);
+            if (aux != null) aux.Commit();
+            return exe;
+        }
+
+        internal static string ExtractUpdateZip(string zipPath, string targetExePath, string targetDir, out StagedAuxUpdate auxStage)
+        {
+            auxStage = null;
             string extractedExe = Path.Combine(targetDir, "update-extracted-" + Guid.NewGuid().ToString("N") + ".exe");
             string fullTargetDir = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string targetExeName = Path.GetFileName(targetExePath);
@@ -294,26 +381,29 @@ namespace ClaudeUsageWidget
             {
                 using (ZipArchive zip = ZipFile.OpenRead(zipPath))
                 {
+                    string commonRoot = DetectSingleZipRoot(zip);
                     ZipArchiveEntry exeEntry = null;
                     List<KeyValuePair<ZipArchiveEntry, string>> auxEntries = new List<KeyValuePair<ZipArchiveEntry, string>>();
                     foreach (ZipArchiveEntry e in zip.Entries)
                     {
                         if (string.IsNullOrEmpty(e.Name)) continue; // directory entry
-                        string relDest = e.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string normFull = e.FullName.TrimStart('/', '\\').Replace('\\', '/');
+                        if (!string.IsNullOrEmpty(commonRoot) && normFull.StartsWith(commonRoot, StringComparison.OrdinalIgnoreCase))
+                            normFull = normFull.Substring(commonRoot.Length);
+                        string relDest = normFull.Replace('/', Path.DirectorySeparatorChar);
                         string destPath = Path.GetFullPath(Path.Combine(fullTargetDir, relDest));
                         if (!destPath.StartsWith(fullTargetDir, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("Archive entry attempts path traversal: " + e.FullName);
 
-                        string normName = e.FullName.TrimStart('/', '\\');
-                        if (string.Equals(normName, targetExeName, StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(normFull, targetExeName, StringComparison.OrdinalIgnoreCase))
                         {
                             exeEntry = e;
                         }
-                        else if (exeEntry == null && string.Equals(normName, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
+                        else if (exeEntry == null && string.Equals(normFull, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
                         {
                             exeEntry = e;
                         }
-                        else if (!string.Equals(normName, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
+                        else if (!string.Equals(normFull, "AIUsageWatcher.exe", StringComparison.OrdinalIgnoreCase))
                         {
                             auxEntries.Add(new KeyValuePair<ZipArchiveEntry, string>(e, destPath));
                         }
@@ -321,60 +411,40 @@ namespace ClaudeUsageWidget
                     if (exeEntry == null)
                         throw new InvalidDataException("ZIP archive does not contain target executable.");
 
-                    // Validate extracted executable BEFORE writing any auxiliary files into targetDir.
+                    // Validate extracted executable BEFORE staging any auxiliary files into targetDir.
                     exeEntry.ExtractToFile(extractedExe, true);
                     if (!IsValidExecutable(extractedExe))
                         throw new InvalidDataException("Downloaded file is not a valid Windows executable.");
 
-                    string stageDir = Path.Combine(targetDir, "update-aux-" + Guid.NewGuid().ToString("N"));
-                    List<KeyValuePair<string, string>> staged = new List<KeyValuePair<string, string>>();
-                    List<KeyValuePair<string, string>> backups = new List<KeyValuePair<string, string>>();
-                    try
+                    if (auxEntries.Count > 0)
                     {
-                        for (int i = 0; i < auxEntries.Count; i++)
+                        StagedAuxUpdate st = new StagedAuxUpdate();
+                        st.StageDir = Path.Combine(targetDir, "update-aux-" + Guid.NewGuid().ToString("N"));
+                        try
                         {
-                            string dest = auxEntries[i].Value;
-                            string rel = dest.Substring(fullTargetDir.Length);
-                            string stagePath = Path.Combine(stageDir, rel);
-                            Directory.CreateDirectory(Path.GetDirectoryName(stagePath));
-                            auxEntries[i].Key.ExtractToFile(stagePath, true);
-                            staged.Add(new KeyValuePair<string, string>(stagePath, dest));
-                        }
-                        for (int i = 0; i < staged.Count; i++)
-                        {
-                            string stagePath = staged[i].Key;
-                            string dest = staged[i].Value;
-                            Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                            if (File.Exists(dest))
+                            for (int i = 0; i < auxEntries.Count; i++)
                             {
-                                string bak = stageDir + "\\bak_" + i;
-                                File.Copy(dest, bak, true);
-                                backups.Add(new KeyValuePair<string, string>(bak, dest));
-                                File.Replace(stagePath, dest, null);
+                                string dest = auxEntries[i].Value;
+                                string rel = dest.Substring(fullTargetDir.Length);
+                                string stagePath = Path.Combine(st.StageDir, rel);
+                                Directory.CreateDirectory(Path.GetDirectoryName(stagePath));
+                                auxEntries[i].Key.ExtractToFile(stagePath, true);
+                                st.Items.Add(new KeyValuePair<string, string>(stagePath, dest));
                             }
-                            else
-                            {
-                                File.Move(stagePath, dest);
-                            }
+                            auxStage = st;
                         }
-                    }
-                    catch
-                    {
-                        for (int i = 0; i < backups.Count; i++)
+                        catch
                         {
-                            try { File.Copy(backups[i].Key, backups[i].Value, true); } catch { }
+                            st.Dispose();
+                            throw;
                         }
-                        throw;
-                    }
-                    finally
-                    {
-                        try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
                     }
                 }
                 return extractedExe;
             }
             catch
             {
+                if (auxStage != null) { auxStage.Dispose(); auxStage = null; }
                 try { if (File.Exists(extractedExe)) File.Delete(extractedExe); } catch { }
                 throw;
             }
@@ -465,47 +535,57 @@ namespace ClaudeUsageWidget
                     throw new InvalidDataException("Downloaded update checksum mismatch (expected " + expectedSha + ", got " + actualSha + ").");
 
                 exeToInstall = downloadFile;
-                if (release.AssetName != null && release.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (onProgress != null) onProgress(85, "Extracting update...");
-                    exeToInstall = ExtractUpdateZip(downloadFile, target, targetDir);
-                    try { File.Delete(downloadFile); } catch { }
-                }
-
-                if (!IsValidExecutable(exeToInstall))
-                    throw new InvalidDataException("Downloaded file is not a valid Windows executable.");
-
-                if (onProgress != null) onProgress(95, "Applying update...");
-
-                string targetBackup = target + ".old";
-                if (File.Exists(targetBackup))
-                {
-                    try { File.Delete(targetBackup); }
-                    catch
-                    {
-                        try
-                        {
-                            string uniqueAside = target + ".old-" + Guid.NewGuid().ToString("N");
-                            File.Move(targetBackup, uniqueAside);
-                        }
-                        catch { }
-                    }
-                }
-
-                if (File.Exists(targetBackup))
-                {
-                    targetBackup = target + ".old-" + Guid.NewGuid().ToString("N");
-                }
-
-                File.Move(target, targetBackup);
+                StagedAuxUpdate auxStage = null;
                 try
                 {
-                    File.Move(exeToInstall, target);
+                    if (release.AssetName != null && release.AssetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (onProgress != null) onProgress(85, "Extracting update...");
+                        exeToInstall = ExtractUpdateZip(downloadFile, target, targetDir, out auxStage);
+                        try { File.Delete(downloadFile); } catch { }
+                    }
+
+                    if (!IsValidExecutable(exeToInstall))
+                        throw new InvalidDataException("Downloaded file is not a valid Windows executable.");
+
+                    if (onProgress != null) onProgress(95, "Applying update...");
+
+                    string targetBackup = target + ".old";
+                    if (File.Exists(targetBackup))
+                    {
+                        try { File.Delete(targetBackup); }
+                        catch
+                        {
+                            try
+                            {
+                                string uniqueAside = target + ".old-" + Guid.NewGuid().ToString("N");
+                                File.Move(targetBackup, uniqueAside);
+                            }
+                            catch { }
+                        }
+                    }
+
+                    if (File.Exists(targetBackup))
+                    {
+                        targetBackup = target + ".old-" + Guid.NewGuid().ToString("N");
+                    }
+
+                    File.Move(target, targetBackup);
+                    try
+                    {
+                        File.Move(exeToInstall, target);
+                    }
+                    catch
+                    {
+                        try { if (File.Exists(targetBackup)) File.Move(targetBackup, target); } catch { }
+                        throw;
+                    }
+
+                    if (auxStage != null) auxStage.Commit();
                 }
-                catch
+                finally
                 {
-                    try { if (File.Exists(targetBackup)) File.Move(targetBackup, target); } catch { }
-                    throw;
+                    if (auxStage != null) auxStage.Dispose();
                 }
 
                 // Keep legacy alias executable in sync if present in the same install directory

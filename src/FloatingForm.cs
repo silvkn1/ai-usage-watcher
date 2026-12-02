@@ -123,6 +123,7 @@ namespace ClaudeUsageWidget
         private bool _pulsePhase;
 
         private readonly bool _popup;          // jendela detail di atas ikon tray: selalu lengkap, bisa aktif, hilang saat kehilangan fokus
+        internal bool SuppressDismiss;         // tahan dismiss sesaat ketika context menu anak terbuka
         public event EventHandler Dismissed;   // popup ditutup (fokus pindah atau Esc)
 
         public FloatingForm() : this(false) { }
@@ -158,7 +159,7 @@ namespace ClaudeUsageWidget
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            if (_popup && Visible) Dismiss();
+            if (_popup && Visible && !SuppressDismiss) Dismiss();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -883,7 +884,7 @@ namespace ClaudeUsageWidget
                         hasSaved = (r.LeftCol != null && r.LeftCol.Today != null && r.LeftCol.Today.Saved > 0.005)
                                 || (r.RightCol != null && r.RightCol.Today != null && r.RightCol.Today.Saved > 0.005);
                     }
-                    return (int)((hasSaved ? 134 : 118) * s);
+                    return (int)((hasSaved ? 136 : 122) * s);
                 case Kind.ContextBar: return (int)(24 * s);
                 case Kind.SessionChips: return (int)(22 * s);
                 case Kind.Title: return (int)(22 * s);
@@ -1273,7 +1274,7 @@ namespace ClaudeUsageWidget
             {
                 running = sess.OpenCodeRunning; confirm = sess.OpenCodeConfirm; done = sess.OpenCodeDone;
             }
-            else
+            else if (col.Title.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 running = sess.ClaudeRunning; confirm = sess.ClaudeConfirm; done = sess.ClaudeDone;
             }
@@ -1347,7 +1348,7 @@ namespace ClaudeUsageWidget
             return prefix + " 5h: " + L.T("na");
         }
 
-        private void DrawCardCol(Graphics g, CardCol col, Rectangle rect, float s)
+        private void DrawCardCol(Graphics g, CardCol col, Rectangle rect, float s, int titleRightPad = 0)
         {
             using (SolidBrush bg = new SolidBrush(ThemeUtil.Blend(Palette.Surface, Palette.Bg, Palette.IsLight ? 0.30 : 0.45)))
                 g.FillRectangle(bg, rect);
@@ -1360,9 +1361,9 @@ namespace ClaudeUsageWidget
             int cw = rect.Width - pad * 2;
 
             int titleH = (int)(16 * s);
-            Rectangle titleRect = new Rectangle(cx, cy, cw, titleH);
+            Rectangle titleRect = new Rectangle(cx, cy, Math.Max(20, cw - titleRightPad), titleH);
             TextRenderer.DrawText(g, col.Title ?? "", _fTitle, titleRect, col.TitleColor,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             cy += titleH + (int)(3 * s);
 
             DrawMiniLimit(g, "5h", col.Limit5, col.CapturedAt, Pace.FiveHourSecs, col.Stale, col.TitleColor, cx, ref cy, cw, s);
@@ -1545,11 +1546,14 @@ namespace ClaudeUsageWidget
                             int cw = (ci == nCols - 1) ? (right - cx) : colW;
                             Rectangle crect = new Rectangle(cx, y + (int)(2 * s), cw, cardH);
                             RecordCardRect(cols[ci], crect);
-                            DrawCardCol(g, cols[ci], crect, s);
-                            if (ci == nCols - 1 && !string.IsNullOrEmpty(r.PageBadge))
+                            bool drawBadge = ci == nCols - 1 && !string.IsNullOrEmpty(r.PageBadge);
+                            int bw = 0;
+                            if (drawBadge)
+                                bw = TextRenderer.MeasureText(g, r.PageBadge, _fSmall, new Size(crect.Width, 20), TextFormatFlags.NoPadding).Width + (int)(8 * s);
+                            DrawCardCol(g, cols[ci], crect, s, drawBadge ? bw + (int)(4 * s) : 0);
+                            if (drawBadge)
                             {
                                 int padC = (int)(6 * s);
-                                int bw = TextRenderer.MeasureText(g, r.PageBadge, _fSmall, new Size(crect.Width, 20), TextFormatFlags.NoPadding).Width + (int)(8 * s);
                                 int bh = (int)(16 * s);
                                 _cardsSwitchRect = new Rectangle(crect.Right - padC - bw, crect.Y + padC - 1, bw, bh);
                                 using (SolidBrush swBg = new SolidBrush(ThemeUtil.Blend(Palette.Accent, Palette.Surface, 0.72)))
@@ -1901,7 +1905,6 @@ namespace ClaudeUsageWidget
                 }
                 return;
             }
-            if (_popup) return;
             if (e.Button != MouseButtons.Left) return;
             if (e.Clicks >= 2)
             {
@@ -1918,9 +1921,10 @@ namespace ClaudeUsageWidget
                         return;
                     }
                 }
-                if (!_dockTop && CompactToggled != null) CompactToggled(this, EventArgs.Empty);   // di tepi atas: ringkas/lengkap mengikuti hover
+                if (!_popup && !_dockTop && CompactToggled != null) CompactToggled(this, EventArgs.Empty);   // di tepi atas: ringkas/lengkap mengikuti hover
                 return;
             }
+            if (_popup) return;
             ReleaseCapture();
             SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
         }

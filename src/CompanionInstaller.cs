@@ -54,40 +54,18 @@ namespace ClaudeUsageWidget
 
                 ExtMeta meta = ParseMeta(pkgJson);
                 List<string> roots = DetectTargetRoots();
-                byte[] vsixBytes = BuildVsix(meta, pkgJson, extJs, readmeMd, iconPng);
-                string tempVsix = Path.Combine(Path.GetTempPath(), "ai-usage-watcher-" + Guid.NewGuid().ToString("N") + ".vsix");
                 List<string> successful = new List<string>();
 
-                try
+                foreach (string root in roots)
                 {
-                    File.WriteAllBytes(tempVsix, vsixBytes);
-
-                    foreach (string root in roots)
-                    {
-                        Directory.CreateDirectory(root);
-                        string targetDir = Path.Combine(root, meta.FolderName);
-                        string cli = FindCliForRoot(root);
-                        bool cliOk = !string.IsNullOrEmpty(cli) && RunCliInstall(cli, tempVsix);
-
-                        if (!cliOk || !Directory.Exists(targetDir))
-                        {
-                            // Fallback when IDE CLI is unavailable or skipped registration: write versioned folder + update extensions.json.
-                            WriteUnpackedFiles(targetDir, pkgJson, extJs, readmeMd, iconPng);
-                            RegisterInExtensionsJson(root, meta, targetDir);
-                        }
-                        else
-                        {
-                            // Keep embedded extension files identical to current build even if CLI kept a previous copy.
-                            WriteUnpackedFiles(targetDir, pkgJson, extJs, readmeMd, iconPng);
-                        }
-
-                        CleanupObsoleteFolders(root, meta);
-                        successful.Add(targetDir);
-                    }
+                    if (InstallRootUnpacked(root, pkgJson, extJs, readmeMd, iconPng))
+                        successful.Add(Path.Combine(root, meta.FolderName));
                 }
-                finally
+
+                if (successful.Count == 0)
                 {
-                    try { if (File.Exists(tempVsix)) File.Delete(tempVsix); } catch { }
+                    error = "Failed to register companion extension in detected IDE(s).";
+                    return false;
                 }
 
                 installedPaths = string.Join("\n", successful.ToArray());
@@ -129,7 +107,8 @@ namespace ClaudeUsageWidget
                 {
                     if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
 
-                    List<string> dirs = new List<string>();
+                    List<string> sameVerDirs = new List<string>();
+                    bool hasNewer = false, hasOlderOrLegacy = false;
                     try
                     {
                         string[] versioned = Directory.GetDirectories(root, meta.ExtensionId + "-*");
@@ -138,17 +117,32 @@ namespace ClaudeUsageWidget
                             string fn = Path.GetFileName(versioned[i]);
                             string verPart = fn.Length > meta.ExtensionId.Length + 1 ? fn.Substring(meta.ExtensionId.Length + 1) : "";
                             Version folderVer;
-                            if (ownVer != null && Version.TryParse(verPart, out folderVer) && folderVer > ownVer)
-                                continue; // Do not overwrite newer versions installed externally.
-                            dirs.Add(versioned[i]);
+                            if (ownVer != null && Version.TryParse(verPart, out folderVer))
+                            {
+                                if (folderVer > ownVer) { hasNewer = true; continue; }
+                                if (folderVer < ownVer) { hasOlderOrLegacy = true; continue; }
+                            }
+                            else if (!string.Equals(fn, meta.FolderName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                hasOlderOrLegacy = true;
+                                continue;
+                            }
+                            sameVerDirs.Add(versioned[i]);
                         }
                     }
                     catch { }
 
                     string legacy = Path.Combine(root, meta.Name);
-                    if (Directory.Exists(legacy)) dirs.Add(legacy);
+                    if (Directory.Exists(legacy)) hasOlderOrLegacy = true;
 
-                    foreach (string dir in dirs)
+                    if (!hasNewer && hasOlderOrLegacy)
+                    {
+                        // Migrate legacy or older versioned folder so folder name, package.json, and extensions.json stay in sync.
+                        InstallRootUnpacked(root, pkgJson, extJs, readmeMd, iconPng);
+                        continue;
+                    }
+
+                    foreach (string dir in sameVerDirs)
                     {
                         SyncTextFile(Path.Combine(dir, "package.json"), pkgJson, utf8NoBom);
                         SyncTextFile(Path.Combine(dir, "extension.js"), extJs, utf8NoBom);
@@ -207,7 +201,7 @@ namespace ClaudeUsageWidget
             string targetDir = Path.Combine(root, meta.FolderName);
             WriteUnpackedFiles(targetDir, pkgJson, extJs, readmeMd, iconPng);
             bool registered = RegisterInExtensionsJson(root, meta, targetDir);
-            CleanupObsoleteFolders(root, meta);
+            if (registered) CleanupObsoleteFolders(root, meta);
             return registered;
         }
 
@@ -239,7 +233,7 @@ namespace ClaudeUsageWidget
             {
                 Name = "ai-usage-watcher",
                 Publisher = "silvkn1",
-                Version = "1.2.3",
+                Version = "1.2.4",
                 DisplayName = "AI Usage Watcher Companion",
                 Description = "Live status bar metrics for Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode quotas/cost, and Ollama",
                 Engine = "^1.70.0"
@@ -354,101 +348,6 @@ namespace ClaudeUsageWidget
             }
         }
 
-        private static string FindCliForRoot(string root)
-        {
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            string lower = (root ?? "").ToLowerInvariant();
-
-            List<string> candidates = new List<string>();
-            if (lower.Contains(".cursor"))
-            {
-                candidates.Add(Path.Combine(localApp, "Programs", "cursor", "resources", "app", "bin", "cursor.cmd"));
-                candidates.Add(Path.Combine(pf, "cursor", "resources", "app", "bin", "cursor.cmd"));
-                FindOnPath("cursor.cmd", candidates);
-            }
-            else if (lower.Contains(".antigravity"))
-            {
-                candidates.Add(Path.Combine(localApp, "Programs", "Antigravity", "bin", "antigravity.cmd"));
-                candidates.Add(Path.Combine(pf, "Antigravity", "bin", "antigravity.cmd"));
-                FindOnPath("antigravity.cmd", candidates);
-            }
-            else if (lower.Contains(".windsurf"))
-            {
-                candidates.Add(Path.Combine(localApp, "Programs", "Windsurf", "bin", "windsurf.cmd"));
-                candidates.Add(Path.Combine(pf, "Windsurf", "bin", "windsurf.cmd"));
-                FindOnPath("windsurf.cmd", candidates);
-            }
-            else
-            {
-                candidates.Add(Path.Combine(localApp, "Programs", "Microsoft VS Code", "bin", "code.cmd"));
-                candidates.Add(Path.Combine(pf, "Microsoft VS Code", "bin", "code.cmd"));
-                candidates.Add(Path.Combine(pf86, "Microsoft VS Code", "bin", "code.cmd"));
-                FindOnPath("code.cmd", candidates);
-            }
-
-            foreach (string c in candidates)
-            {
-                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
-            }
-            return null;
-        }
-
-        private static void FindOnPath(string exeName, List<string> list)
-        {
-            try
-            {
-                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-                string[] parts = pathEnv.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    string p = parts[i].Trim().Trim('"');
-                    if (!ProcessHelper.IsSafeSearchDir(p)) continue;
-                    list.Add(Path.Combine(p, exeName));
-                }
-            }
-            catch { }
-        }
-
-        private static bool RunCliInstall(string cliPath, string vsixPath)
-        {
-            try
-            {
-                if (ProcessHelper.HasCmdMeta(cliPath) || ProcessHelper.HasCmdMeta(vsixPath))
-                    return false;
-                ProcessStartInfo psi = new ProcessStartInfo
-                {
-                    FileName = ProcessHelper.SystemExe("cmd.exe"),
-                    Arguments = "/d /c \"\"" + cliPath + "\" --install-extension \"" + vsixPath + "\" --force\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                using (Process proc = Process.Start(psi))
-                {
-                    if (proc == null) return false;
-                    // Drain async streams before waiting to prevent buffer deadlock.
-                    proc.OutputDataReceived += delegate { };
-                    proc.ErrorDataReceived += delegate { };
-                    proc.BeginOutputReadLine();
-                    proc.BeginErrorReadLine();
-                    if (!proc.WaitForExit(20000))
-                    {
-                        ProcessHelper.KillTree(proc);
-                        return false;
-                    }
-                    return proc.ExitCode == 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Write("companion.cli", ex);
-                return false;
-            }
-        }
-
         private static bool RegisterInExtensionsJson(string root, ExtMeta meta, string targetDir)
         {
             try
@@ -487,6 +386,7 @@ namespace ClaudeUsageWidget
                 if (unixSlash.Length >= 2 && unixSlash[1] == ':')
                     unixSlash = char.ToLowerInvariant(unixSlash[0]) + unixSlash.Substring(1);
                 string uriPath = unixSlash.StartsWith("/") ? unixSlash : "/" + unixSlash;
+                string externalUri = new Uri(full).AbsoluteUri;
 
                 Dictionary<string, object> identifier = new Dictionary<string, object>();
                 identifier["id"] = meta.ExtensionId;
@@ -494,7 +394,7 @@ namespace ClaudeUsageWidget
                 Dictionary<string, object> location = new Dictionary<string, object>();
                 location["$mid"] = 1;
                 location["fsPath"] = full;
-                location["external"] = "file://" + uriPath;
+                location["external"] = externalUri;
                 location["path"] = uriPath;
                 location["scheme"] = "file";
 
@@ -539,19 +439,21 @@ namespace ClaudeUsageWidget
 
         private static void CleanupObsoleteFolders(string root, ExtMeta meta)
         {
-            try
-            {
-                string legacy = Path.Combine(root, meta.Name);
-                if (Directory.Exists(legacy)) Directory.Delete(legacy, true);
+            string legacy = Path.Combine(root, meta.Name);
+            try { if (Directory.Exists(legacy)) Directory.Delete(legacy, true); } catch { }
 
-                string[] oldVersioned = Directory.GetDirectories(root, meta.ExtensionId + "-*");
-                for (int i = 0; i < oldVersioned.Length; i++)
+            string[] oldVersioned = null;
+            try { oldVersioned = Directory.GetDirectories(root, meta.ExtensionId + "-*"); } catch { }
+            if (oldVersioned == null) return;
+            for (int i = 0; i < oldVersioned.Length; i++)
+            {
+                try
                 {
                     if (!string.Equals(Path.GetFileName(oldVersioned[i]), meta.FolderName, StringComparison.OrdinalIgnoreCase))
                         Directory.Delete(oldVersioned[i], true);
                 }
+                catch { }
             }
-            catch { }
         }
 
         private static string ReadAsset(string resourceName, string relativeDiskPath)

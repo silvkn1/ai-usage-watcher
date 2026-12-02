@@ -351,10 +351,30 @@ namespace ClaudeUsageWidget
     {
         public static string Pct(LimitWindow w)
         {
-            if (!w.Available) return L.T("na");
+            if (w == null || !w.Available) return L.T("na");
             if (w.IsStale) return L.T("reset.short");
             int used = (int)Math.Round(w.UsedPercent);
             return Opts.ShowRemaining ? L.T("pct.left", 100 - used) : used + "%";
+        }
+
+        private static string CompactPct(LimitWindow w)
+        {
+            if (w == null || !w.Available) return "--";
+            if (w.IsStale) return L.T("reset.short");
+            int used = (int)Math.Round(w.UsedPercent);
+            return (Opts.ShowRemaining ? Math.Max(0, 100 - used) : used) + "%";
+        }
+
+        private static string CompactMultiProviderLine(bool scanClaude, bool scanGemini, bool showCodex, RateLimitSnapshot limits)
+        {
+            List<string> segs = new List<string>();
+            if (scanClaude)
+                segs.Add("C:" + CompactPct(limits != null ? limits.FiveHour : null) + "/" + CompactPct(limits != null ? limits.SevenDay : null));
+            if (scanGemini)
+                segs.Add("AG:" + CompactPct(limits != null ? limits.AntigravityFiveHour : null) + "/" + CompactPct(limits != null ? limits.AntigravitySevenDay : null));
+            if (showCodex)
+                segs.Add("CX:" + CompactPct(limits != null ? limits.CodexFiveHour : null) + "/" + CompactPct(limits != null ? limits.CodexSevenDay : null));
+            return string.Join(" · ", segs.ToArray());
         }
 
         /// <summary>
@@ -453,12 +473,19 @@ namespace ClaudeUsageWidget
             if (count >= 2)
             {
                 bool shortPrefix = maxLen <= 63;
-                if (scanClaude)
-                    lines.Add(ProviderSummary("Claude", limits != null ? limits.FiveHour : null, limits != null ? limits.SevenDay : null, shortPrefix));
-                if (scanGemini)
-                    lines.Add(ProviderSummary("Antigravity", limits != null ? limits.AntigravityFiveHour : null, limits != null ? limits.AntigravitySevenDay : null, shortPrefix));
-                if (scanCodex && (hasCodexData || (!scanClaude && !scanGemini)))
-                    lines.Add(ProviderSummary("Codex", limits != null ? limits.CodexFiveHour : null, limits != null ? limits.CodexSevenDay : null, shortPrefix));
+                if (shortPrefix)
+                {
+                    lines.Add(CompactMultiProviderLine(scanClaude, scanGemini, scanCodex && (hasCodexData || (!scanClaude && !scanGemini)), limits));
+                }
+                else
+                {
+                    if (scanClaude)
+                        lines.Add(ProviderSummary("Claude", limits != null ? limits.FiveHour : null, limits != null ? limits.SevenDay : null, false));
+                    if (scanGemini)
+                        lines.Add(ProviderSummary("Antigravity", limits != null ? limits.AntigravityFiveHour : null, limits != null ? limits.AntigravitySevenDay : null, false));
+                    if (scanCodex && (hasCodexData || (!scanClaude && !scanGemini)))
+                        lines.Add(ProviderSummary("Codex", limits != null ? limits.CodexFiveHour : null, limits != null ? limits.CodexSevenDay : null, false));
+                }
             }
             else if (scanClaude)
             {

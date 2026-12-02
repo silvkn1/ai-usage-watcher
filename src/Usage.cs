@@ -337,7 +337,7 @@ namespace ClaudeUsageWidget
     internal class UsageScanner
     {
         private const int KeepDays = 30;   // jendela pindai; "7 hari" dan "hari ini" dihitung dari subsetnya
-        private const int CacheFormatVersion = 4;
+        private const int CacheFormatVersion = 5;
         /// <summary>Folder 'projects' yang dipindai (default + folder tambahan + WSL). Diisi TrayApp.</summary>
         public Func<List<string>> Roots;
         public Func<List<string>> GeminiCliRoots;
@@ -348,6 +348,7 @@ namespace ClaudeUsageWidget
         private readonly Dictionary<string, long> _offsets = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _loadedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DateTime> _seen = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, Tally> _mutableTallies = new Dictionary<string, Tally>(StringComparer.Ordinal);
         private readonly Dictionary<DateTime, Dictionary<string, Tally>> _days = new Dictionary<DateTime, Dictionary<string, Tally>>();
         private readonly Dictionary<DateTime, Dictionary<string, Tally>> _daysAg = new Dictionary<DateTime, Dictionary<string, Tally>>();
         private readonly Dictionary<DateTime, Dictionary<string, Tally>> _daysCodex = new Dictionary<DateTime, Dictionary<string, Tally>>();
@@ -414,7 +415,7 @@ namespace ClaudeUsageWidget
             _offsets.Clear(); _loadedFiles.Clear(); _seen.Clear();
             _days.Clear(); _daysAg.Clear(); _daysCodex.Clear(); _daysGeminiCli.Clear(); _daysOpenCode.Clear(); _daysCline.Clear(); _daysCopilot.Clear(); _daysCustom.Clear();
             _proj.Clear(); _projAg.Clear(); _projCodex.Clear(); _projGeminiCli.Clear(); _projOpenCode.Clear(); _projCline.Clear(); _projCopilot.Clear(); _projCustom.Clear();
-            _projPaths.Clear(); _codexFileModels.Clear(); _codexFileCwds.Clear();
+            _projPaths.Clear(); _codexFileModels.Clear(); _codexFileCwds.Clear(); _mutableTallies.Clear();
             _sessions.Clear(); _sessionCosts.Clear(); _tools.Clear();
             _diskCache.Clear(); _activeCache = null; _cacheLoaded = false; _cacheDirty = false;
             _openCodeDbStamp = DateTime.MinValue; _openCodeSqliteMissingCli = false;
@@ -573,10 +574,29 @@ namespace ClaudeUsageWidget
             {
                 if (!_cacheLoaded) LoadCache();
                 DateTime cutoffUtc = DateTime.UtcNow.AddDays(-KeepDays);
+                List<string> customRoots = null;
+                try { if (CustomJsonlRoots != null) customRoots = CustomJsonlRoots(); } catch { }
                 foreach (string f in paths)
                 {
                     if (!File.Exists(f)) continue;
-                    if (f.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) ScanOne(f, cutoffUtc);
+                    bool isCustom = false;
+                    if (customRoots != null && customRoots.Count > 0)
+                    {
+                        for (int ci = 0; ci < customRoots.Count; ci++)
+                        {
+                            string cr = customRoots[ci].TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                            if (f.StartsWith(cr, StringComparison.OrdinalIgnoreCase)) { isCustom = true; break; }
+                        }
+                    }
+                    if (isCustom && f.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+                        ScanWholeJsonFile(f, cutoffUtc, IngestCustomJsonlFile);
+                    else if (ScanCopilot && (f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) &&
+                             (f.IndexOf("\\chatSessions\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              f.IndexOf("/chatSessions/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              f.IndexOf("\\.copilot\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                              f.IndexOf("/.copilot/", StringComparison.OrdinalIgnoreCase) >= 0))
+                        ScanWholeJsonFile(f, cutoffUtc, IngestCopilotFile);
+                    else if (f.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) ScanOne(f, cutoffUtc);
                     else if (ScanGeminiCli && Path.GetFileName(f).StartsWith("session-", StringComparison.OrdinalIgnoreCase) &&
                              f.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                         ScanWholeJsonFile(f, cutoffUtc, IngestGeminiCliJson);
@@ -586,12 +606,6 @@ namespace ClaudeUsageWidget
                         ScanWholeJsonFile(f, cutoffUtc, IngestOpenCodeJson);
                     else if (ScanCline && string.Equals(Path.GetFileName(f), "ui_messages.json", StringComparison.OrdinalIgnoreCase))
                         ScanWholeJsonFile(f, cutoffUtc, IngestClineUiMessagesJson);
-                    else if (ScanCopilot && f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
-                             (f.IndexOf("\\chatSessions\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                              f.IndexOf("/chatSessions/", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                              f.IndexOf("\\.copilot\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                              f.IndexOf("/.copilot/", StringComparison.OrdinalIgnoreCase) >= 0))
-                        ScanWholeJsonFile(f, cutoffUtc, IngestCopilotFile);
                 }
                 if (_cacheDirty) SaveCache();
             }
@@ -951,12 +965,12 @@ namespace ClaudeUsageWidget
 
         private bool ProcessAntigravityActivity(string line, string filePath)
         {
-            if (IsBackgroundHelperSession(filePath)) return true;
             Dictionary<string, object> o = null;
             try { o = J.Parse(StripAntigravity(line)); } catch { o = null; }
             if (o == null) return false;
             string t = J.Str(o, "type");
             if (t != "USER_INPUT" && t != "GENERIC") return false;
+            if (IsBackgroundHelperSession(filePath)) return true;
             string source = J.Str(o, "source") ?? "";
             bool isUser = (t == "USER_INPUT") || source.StartsWith("USER", StringComparison.OrdinalIgnoreCase);
             string status = J.Str(o, "status") ?? "";
@@ -2013,7 +2027,7 @@ namespace ClaudeUsageWidget
 
             if (!fromReplay && _activeCache != null)
             {
-                _activeCache.MergeRow(provider, local.Date, model, proj, rawCwd, t);
+                _activeCache.MergeRow(provider, local, model, proj, rawCwd, sessionKey, t);
                 if (local.Ticks > _activeCache.LastRecordTicks) _activeCache.LastRecordTicks = local.Ticks;
             }
         }
@@ -2276,7 +2290,14 @@ namespace ClaudeUsageWidget
 
         private static bool TryParseTimestampFlexible(Dictionary<string, object> obj, DateTime fallbackLocal, out DateTime local)
         {
+            bool dummy;
+            return TryParseTimestampFlexible(obj, fallbackLocal, out local, out dummy);
+        }
+
+        private static bool TryParseTimestampFlexible(Dictionary<string, object> obj, DateTime fallbackLocal, out DateTime local, out bool fromObj)
+        {
             local = fallbackLocal;
+            fromObj = false;
             if (obj == null) return fallbackLocal != DateTime.MinValue;
             string[] sk = { "timestamp", "created_at", "creationDate", "time" };
             for (int i = 0; i < sk.Length; i++)
@@ -2287,6 +2308,7 @@ namespace ClaudeUsageWidget
                         System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out dt))
                 {
                     local = DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToLocalTime();
+                    fromObj = true;
                     return true;
                 }
             }
@@ -2297,6 +2319,7 @@ namespace ClaudeUsageWidget
                 if (!double.IsNaN(num) && num > 1000000000)
                 {
                     local = Fmt.FromUnix(num > 1e11 ? num / 1000.0 : num);
+                    fromObj = true;
                     return true;
                 }
             }
@@ -2355,13 +2378,32 @@ namespace ClaudeUsageWidget
 
                 string model = J.Str(meta, "model") ?? J.Str(meta, "apiModelId") ?? "claude-sonnet-4-5";
                 double explicitCost = J.Num(meta, "cost");
-                string dedupKey = "cline|" + taskId + "|" + i + "|" + local.Ticks + "|" + inTok + "|" + outTok;
-                if (_seen.ContainsKey(dedupKey)) continue;
-                MarkSeen(dedupKey, local);
+                string dedupKey = "cline|" + taskId + "|" + i;
+                Tally cur = BuildUsageTally(inTok, outTok, cRead, cWrite, explicitCost, model);
+                Tally emit = null;
+                Tally prev;
+                if (_mutableTallies.TryGetValue(dedupKey, out prev))
+                {
+                    long dIn = Math.Max(0, cur.Input - prev.Input);
+                    long dOut = Math.Max(0, cur.Output - prev.Output);
+                    long dCw5 = Math.Max(0, cur.CacheWrite5m - prev.CacheWrite5m);
+                    long dCr = Math.Max(0, cur.CacheRead - prev.CacheRead);
+                    double dCost = Math.Max(0, cur.Cost - prev.Cost);
+                    double dSav = Math.Max(0, cur.Saved - prev.Saved);
+                    if (dIn == 0 && dOut == 0 && dCw5 == 0 && dCr == 0 && dCost == 0) continue;
+                    emit = new Tally { Input = dIn, Output = dOut, CacheWrite5m = dCw5, CacheRead = dCr, Cost = dCost, Saved = dSav };
+                    _mutableTallies[dedupKey] = cur;
+                }
+                else
+                {
+                    if (_seen.ContainsKey(dedupKey)) continue;
+                    MarkSeen(dedupKey, local);
+                    _mutableTallies[dedupKey] = cur;
+                    emit = cur;
+                }
 
-                Tally t = BuildUsageTally(inTok, outTok, cRead, cWrite, explicitCost, model);
-                RecordUsage("Cline", _daysCline, _projCline, local, model, label, null, t, "cline:" + taskId, false);
-                RecordRecentToken(local, t.Total, false);
+                RecordUsage("Cline", _daysCline, _projCline, local, model, label, null, emit, "cline:" + taskId, false);
+                RecordRecentToken(local, emit.Total, false);
             }
         }
 
@@ -2469,12 +2511,15 @@ namespace ClaudeUsageWidget
             if (inTok <= 0 && outTok <= 0 && cRead <= 0) return;
 
             DateTime local;
-            if (!TryParseTimestampFlexible(meta, fallbackDt, out local)) return;
+            bool hasOwnTs;
+            if (!TryParseTimestampFlexible(meta, fallbackDt, out local, out hasOwnTs)) return;
             if (local.Date < minDate) return;
 
             string model = J.Str(meta, "modelId") ?? J.Str(meta, "model") ?? "gpt-4.1";
             double cost = J.Num(meta, "cost");
-            string dedupKey = "copilot|" + itemKey + "|" + local.Ticks + "|" + inTok + "|" + outTok;
+            string dedupKey = hasOwnTs
+                ? ("copilot|" + itemKey + "|" + local.Ticks + "|" + inTok + "|" + outTok)
+                : ("copilot|" + itemKey + "|" + inTok + "|" + outTok);
             if (_seen.ContainsKey(dedupKey)) return;
             MarkSeen(dedupKey, local);
 
@@ -2532,7 +2577,8 @@ namespace ClaudeUsageWidget
                 if (inTok <= 0 && outTok <= 0 && cRead <= 0 && cWrite <= 0) continue;
 
                 DateTime local;
-                if (!TryParseTimestampFlexible(d, fileLocal, out local)) continue;
+                bool hasOwnTs;
+                if (!TryParseTimestampFlexible(d, fileLocal, out local, out hasOwnTs)) continue;
                 if (local.Date < minDate) continue;
 
                 string rawProv = J.Str(d, "provider");
@@ -2551,7 +2597,9 @@ namespace ClaudeUsageWidget
                 double cost = J.Num(d, "cost");
                 if (double.IsNaN(cost)) cost = J.Num(d, "cost_usd");
                 string pathKey = string.IsNullOrEmpty(filePath) ? stem : filePath.Replace('/', '\\').ToLowerInvariant();
-                string dedupKey = "custom|" + pathKey + "|" + i + "|" + local.Ticks + "|" + inTok + "|" + outTok;
+                string dedupKey = hasOwnTs
+                    ? ("custom|" + pathKey + "|" + i + "|" + local.Ticks + "|" + inTok + "|" + outTok)
+                    : ("custom|" + pathKey + "|" + i + "|" + inTok + "|" + outTok);
                 if (_seen.ContainsKey(dedupKey)) continue;
                 MarkSeen(dedupKey, local);
 
@@ -2752,7 +2800,6 @@ namespace ClaudeUsageWidget
                     if (w > stamp) stamp = w;
                 }
                 if (stamp <= _openCodeDbStamp) return;
-                _openCodeDbStamp = stamp;
 
                 long cutoffMs = (long)(cutoffUtc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
                 string sql = string.Format(System.Globalization.CultureInfo.InvariantCulture,
@@ -2772,9 +2819,11 @@ namespace ClaudeUsageWidget
                     });
                     if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } readTask.Wait(200); return; }
                     string jsonOut = readTask.Wait(1000) ? readTask.Result : "";
-                    if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(jsonOut)) return;
+                    if (p.ExitCode != 0) return;
+                    if (string.IsNullOrWhiteSpace(jsonOut)) { _openCodeDbStamp = stamp; return; }
                     System.Collections.IList rows = J.Ser.DeserializeObject(jsonOut) as System.Collections.IList;
                     if (rows == null) return;
+                    _openCodeDbStamp = stamp;
                     foreach (object o in rows)
                     {
                         Dictionary<string, object> r = o as Dictionary<string, object>;
@@ -2806,8 +2855,8 @@ namespace ClaudeUsageWidget
 
         private class CachedTallyRow
         {
-            public string DateKey, Provider, Model, Proj, RawCwd;
-            public long Input, Output, Cw5, Cw1h, CacheRead, Req, Fast, Unp;
+            public string DateKey, Provider, Model, Proj, RawCwd, SessKey;
+            public long Input, Output, Cw5, Cw1h, CacheRead, Req, Fast, Unp, LastTsTicks;
             public double Cost, Saved;
         }
 
@@ -2857,24 +2906,27 @@ namespace ClaudeUsageWidget
                 Tools.Add(new CachedToolRow { Provider = provider, Tool = tool, Calls = calls, Tokens = tokens, Cost = cost });
             }
 
-            public void MergeRow(string provider, DateTime date, string model, string proj, string rawCwd, Tally t)
+            public void MergeRow(string provider, DateTime local, string model, string proj, string rawCwd, string sessKey, Tally t)
             {
-                string dk = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                string dk = local.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                 string useProj = proj ?? "";
+                string useSess = sessKey ?? "";
                 for (int i = 0; i < Rows.Count; i++)
                 {
                     CachedTallyRow r = Rows[i];
-                    if (r.DateKey == dk && r.Provider == provider && r.Model == model && r.Proj == useProj)
+                    if (r.DateKey == dk && r.Provider == provider && r.Model == model && r.Proj == useProj && (r.SessKey ?? "") == useSess)
                     {
                         r.Input += t.Input; r.Output += t.Output; r.Cw5 += t.CacheWrite5m; r.Cw1h += t.CacheWrite1h;
                         r.CacheRead += t.CacheRead; r.Req += t.Requests; r.Fast += t.FastRequests; r.Unp += t.UnpricedRequests;
                         r.Cost += t.Cost; r.Saved += t.Saved;
+                        if (local.Ticks > r.LastTsTicks) r.LastTsTicks = local.Ticks;
                         if (string.IsNullOrEmpty(r.RawCwd) && !string.IsNullOrEmpty(rawCwd)) r.RawCwd = rawCwd;
                         return;
                     }
                 }
                 CachedTallyRow nr = new CachedTallyRow();
                 nr.DateKey = dk; nr.Provider = provider; nr.Model = model; nr.Proj = useProj; nr.RawCwd = rawCwd;
+                nr.SessKey = useSess; nr.LastTsTicks = local.Ticks;
                 nr.Input = t.Input; nr.Output = t.Output; nr.Cw5 = t.CacheWrite5m; nr.Cw1h = t.CacheWrite1h;
                 nr.CacheRead = t.CacheRead; nr.Req = t.Requests; nr.Fast = t.FastRequests; nr.Unp = t.UnpricedRequests;
                 nr.Cost = t.Cost; nr.Saved = t.Saved;
@@ -2938,8 +2990,12 @@ namespace ClaudeUsageWidget
                 t.Input = r.Input; t.Output = r.Output; t.CacheWrite5m = r.Cw5; t.CacheWrite1h = r.Cw1h;
                 t.CacheRead = r.CacheRead; t.Requests = r.Req; t.FastRequests = r.Fast; t.UnpricedRequests = r.Unp;
                 t.Cost = r.Cost; t.Saved = r.Saved;
+                string rowSkey = !string.IsNullOrEmpty(r.SessKey) ? r.SessKey : skey;
+                DateTime rowTs = r.LastTsTicks > 0
+                    ? new DateTime(r.LastTsTicks)
+                    : (ce.LastRecordTicks > 0 && new DateTime(ce.LastRecordTicks).Date == dt.Date ? new DateTime(ce.LastRecordTicks) : dt.Date);
                 RecordUsage(r.Provider, DaysMapForProvider(r.Provider), ProjMapForProvider(r.Provider),
-                    dt.Date, r.Model, r.Proj, r.RawCwd, t, skey, true);
+                    rowTs, r.Model, r.Proj, r.RawCwd, t, rowSkey, true);
             }
             if (ce.Tools != null)
             {
@@ -3017,7 +3073,9 @@ namespace ClaudeUsageWidget
                         _antigravityRecentTokens.Add(new KeyValuePair<DateTime, long>(new DateTime(ce.RecentAgTokens[i][0]), ce.RecentAgTokens[i][1]));
             if (ce.SeenKeys != null)
             {
-                DateTime seenAt = DateTime.Now;
+                DateTime seenAt = ce.LastRecordTicks > 0
+                    ? new DateTime(ce.LastRecordTicks)
+                    : (ce.LastWriteUtcTicks > 0 ? new DateTime(ce.LastWriteUtcTicks, DateTimeKind.Utc).ToLocalTime() : DateTime.Now);
                 for (int i = 0; i < ce.SeenKeys.Count; i++)
                 {
                     string k = ce.SeenKeys[i];

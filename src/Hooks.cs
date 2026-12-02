@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace ClaudeUsageWidget
@@ -134,6 +135,13 @@ namespace ClaudeUsageWidget
         /// <summary>Salinan daftar grup tanpa handler kita; grup yang menjadi kosong karenanya dibuang.</summary>
         private static ArrayList Strip(IList groups)
         {
+            bool dummy;
+            return Strip(groups, out dummy);
+        }
+
+        private static ArrayList Strip(IList groups, out bool removed)
+        {
+            removed = false;
             ArrayList r = new ArrayList();
             if (groups == null) return r;
             foreach (object g in groups)
@@ -142,7 +150,11 @@ namespace ClaudeUsageWidget
                 IList hs = gd == null ? null : J.Arr(gd, "hooks");
                 if (gd == null || hs == null) { r.Add(g); continue; }
                 ArrayList keep = new ArrayList();
-                foreach (object h in hs) if (!IsOurs(h)) keep.Add(h);
+                foreach (object h in hs)
+                {
+                    if (IsOurs(h)) removed = true;
+                    else keep.Add(h);
+                }
                 if (keep.Count == hs.Count) { r.Add(g); continue; }
                 if (keep.Count == 0) continue;
                 Dictionary<string, object> copy = new Dictionary<string, object>(gd);
@@ -162,7 +174,9 @@ namespace ClaudeUsageWidget
                 foreach (string[] ev in Events)
                 {
                     IList groups = J.Arr(hooks, ev[0]);
-                    if (groups == null || Strip(groups).Count == groups.Count) return false;
+                    bool hasOurs;
+                    Strip(groups, out hasOurs);
+                    if (groups == null || !hasOurs) return false;
                 }
                 return true;
             }
@@ -204,8 +218,8 @@ namespace ClaudeUsageWidget
                 foreach (string[] ev in Events)
                 {
                     IList cur = hooks == null ? null : J.Arr(hooks, ev[0]);
-                    ArrayList list = Strip(cur);
-                    bool had = cur != null && list.Count != cur.Count;
+                    bool had;
+                    ArrayList list = Strip(cur, out had);
                     if (install)
                     {
                         if (hooks == null) { hooks = new Dictionary<string, object>(); root["hooks"] = hooks; }
@@ -281,16 +295,17 @@ namespace ClaudeUsageWidget
             d["elapsed"] = elapsedSeconds;
             d["ts"] = tsUnix;
             if (!string.IsNullOrEmpty(sid)) d["sid"] = sid;
-            AtomicFile.Write(Paths.NotifyFile, J.Ser.Serialize(d));
+            string dir = Path.GetDirectoryName(Paths.NotifyFile) ?? Paths.AppDir;
+            string name = string.Format(CultureInfo.InvariantCulture, "notify-{0:D19}-{1}.json",
+                DateTime.UtcNow.Ticks, Guid.NewGuid().ToString("N"));
+            AtomicFile.Write(Path.Combine(dir, name), J.Ser.Serialize(d));
         }
 
-        /// <summary>Klaim atomik lalu baca &amp; hapus peristiwa; null bila tidak ada atau rusak.</summary>
-        public static Dictionary<string, object> TryTake()
+        private static Dictionary<string, object> ClaimFile(string f)
         {
             string claim = null;
             try
             {
-                string f = Paths.NotifyFile;
                 if (!File.Exists(f)) return null;
                 claim = f + ".take." + Guid.NewGuid().ToString("N");
                 try
@@ -312,6 +327,56 @@ namespace ClaudeUsageWidget
                 if (claim != null) { try { if (File.Exists(claim)) File.Delete(claim); } catch { } }
             }
         }
+
+        private static List<string> PendingFiles()
+        {
+            List<string> list = new List<string>();
+            if (File.Exists(Paths.NotifyFile)) list.Add(Paths.NotifyFile);
+            string dir = Path.GetDirectoryName(Paths.NotifyFile);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                string[] spool = Directory.GetFiles(dir, "notify-*.json");
+                Array.Sort(spool, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < spool.Length; i++)
+                    if (spool[i].IndexOf(".take.", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        !spool[i].EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                        list.Add(spool[i]);
+            }
+            return list;
+        }
+
+        /// <summary>Klaim atomik satu peristiwa tertua lalu baca &amp; hapus; null bila tidak ada atau rusak.</summary>
+        public static Dictionary<string, object> TryTake()
+        {
+            try
+            {
+                List<string> files = PendingFiles();
+                for (int i = 0; i < files.Count; i++)
+                {
+                    Dictionary<string, object> d = ClaimFile(files[i]);
+                    if (d != null) return d;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Klaim atomik semua peristiwa tertunda secara berurutan agar sesi paralel tidak saling menimpa.</summary>
+        public static List<Dictionary<string, object>> TryTakeAll()
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            try
+            {
+                List<string> files = PendingFiles();
+                for (int i = 0; i < files.Count; i++)
+                {
+                    Dictionary<string, object> d = ClaimFile(files[i]);
+                    if (d != null) list.Add(d);
+                }
+            }
+            catch { }
+            return list;
+        }
     }
 
     /// <summary>
@@ -329,6 +394,11 @@ namespace ClaudeUsageWidget
                 Dictionary<string, object> o = null;
                 try { o = J.Parse(stdin); } catch { }
                 string sid = Sanitize(J.Str(o, "session_id"));
+                if (sid == null && !string.IsNullOrEmpty(stdin))
+                {
+                    Match m = Regex.Match(stdin, "\"session_id\"\\s*:\\s*\"([A-Za-z0-9_-]{1,80})\"");
+                    if (m.Success) sid = Sanitize(m.Groups[1].Value);
+                }
                 long now = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
                 if (kind == "prompt")
                 {

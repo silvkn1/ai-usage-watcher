@@ -112,7 +112,7 @@ namespace ClaudeUsageWidget
             r.Available = true;
             r.UsedPercent = Math.Max(0, Math.Min(100, used));
             double reset = J.Num(w, "resets_at");
-            if (!double.IsNaN(reset)) r.ResetsAt = Fmt.FromUnix(reset);
+            if (!double.IsNaN(reset) && reset > 0) r.ResetsAt = Fmt.FromUnix(reset);
             return r;
         }
     }
@@ -139,9 +139,7 @@ namespace ClaudeUsageWidget
 
         static AdminApi()
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            Http = new HttpClient();
-            Http.Timeout = TimeSpan.FromSeconds(30);
+            Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(30), true, true);
             Http.BaseAddress = new Uri("https://api.anthropic.com");
         }
 
@@ -157,13 +155,13 @@ namespace ClaudeUsageWidget
 
             string q1 = "/v1/organizations/analytics/cost?starting_at=" + Uri.EscapeDataString(start)
                         + "&group_by[]=model&limit=1000" + filters;
-            string err1 = await Collect(adminKey, q1, true, res);
+            string err1 = await Collect(adminKey, q1, true, res).ConfigureAwait(false);
             if (err1 == null) { res.Ok = true; res.Endpoint = "analytics/cost"; return Finish(res); }
 
             // Cadangan: laporan biaya legacy (harian, sampai tengah malam UTC terakhir).
             res.ByModel.Clear(); res.MonthUsd = 0;
             string q2 = "/v1/organizations/cost_report?starting_at=" + Uri.EscapeDataString(start) + "&limit=31" + filters;
-            string err2 = await Collect(adminKey, q2, false, res);
+            string err2 = await Collect(adminKey, q2, false, res).ConfigureAwait(false);
             if (err2 == null) { res.Ok = true; res.Endpoint = "cost_report (legacy)"; return Finish(res); }
 
             res.Error = L.T("aerr.both", err1, err2);
@@ -298,14 +296,13 @@ namespace ClaudeUsageWidget
     /// <summary>Pengambil kurs USD ke IDR otomatis dari Google Finance.</summary>
     internal static class GoogleRateFetcher
     {
-        private static readonly HttpClient Http = new HttpClient();
+        private static readonly HttpClient Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(10), true, true);
         private static DateTime _lastFetch = DateTime.MinValue;
+        private static DateTime _lastAttempt = DateTime.MinValue;
         private static int _busy;
 
         static GoogleRateFetcher()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            Http.Timeout = TimeSpan.FromSeconds(10);
             Http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         }
 
@@ -326,10 +323,11 @@ namespace ClaudeUsageWidget
         public static async Task<double> FetchRateAsync(string currencySymbol = "IDR")
         {
             if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return 0;
+            _lastAttempt = DateTime.Now;
             try
             {
                 string cur = NormalizeCurrencyCode(currencySymbol);
-                string html = await Http.GetStringAsync("https://www.google.com/finance/quote/USD-" + cur + "?hl=en");
+                string html = await Http.GetStringAsync("https://www.google.com/finance/quote/USD-" + cur + "?hl=en").ConfigureAwait(false);
                 string pat1 = "\"USD-" + cur + "\",\"USD / " + cur + "\",([0-9\\.]+)";
                 string pat2 = "\"USD / " + cur + "\",\\s*\\d+,\\s*null,\\s*\\[([0-9\\.]+)";
                 System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(html, pat1);
@@ -359,22 +357,22 @@ namespace ClaudeUsageWidget
 
         public static bool ShouldRefresh(bool force)
         {
-            if (force) return (DateTime.Now - _lastFetch).TotalMinutes >= 1;
-            return (DateTime.Now - _lastFetch).TotalHours >= 1;
+            DateTime now = DateTime.Now;
+            if (force) return (now - _lastAttempt).TotalMinutes >= 1;
+            if ((now - _lastFetch).TotalHours < 1) return false;
+            return (now - _lastAttempt).TotalMinutes >= 15;
         }
     }
 
     /// <summary>Pengambil dan pembaru tabel harga API resmi dari internet (Anthropic & Google AI).</summary>
     internal static class OfficialPricingFetcher
     {
-        private static readonly HttpClient Http = new HttpClient();
+        private static readonly HttpClient Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(15), true, true);
         private static DateTime _lastFetch = DateTime.MinValue;
         private static int _busy;
 
         static OfficialPricingFetcher()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            Http.Timeout = TimeSpan.FromSeconds(15);
             Http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AIUsageWatcher/1.0");
         }
 
@@ -432,9 +430,10 @@ namespace ClaudeUsageWidget
                 catch { }
 
                 // 1. Anthropic Official Documentation Pricing Table (update/add live prices)
+                int liveCount = 0;
                 try
                 {
-                    string html = await Http.GetStringAsync("https://platform.claude.com/docs/en/about-claude/pricing");
+                    string html = await Http.GetStringAsync("https://platform.claude.com/docs/en/about-claude/pricing").ConfigureAwait(false);
                     MatchCollection mc = Regex.Matches(html,
                         @"href=""/docs/en/models/([a-z0-9._-]+)/overview"">(Claude [^<]+)</a>(?:(?!</tr\b).){0,500}?\$([0-9.]+)(?:(?!</tr\b).){0,200}?\$([0-9.]+)",
                         RegexOptions.Singleline | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
@@ -451,6 +450,7 @@ namespace ClaudeUsageWidget
                             double cw1 = Math.Round(input * 2.0, 4);
                             double cr = Math.Round(input * 0.10, 4);
                             models[prefix] = new[] { input, output, cw5, cw1, cr };
+                            liveCount++;
                         }
                     }
                 }
@@ -458,6 +458,8 @@ namespace ClaudeUsageWidget
                 {
                     Log.Write("pricing.anthropic", ex);
                 }
+
+                if (liveCount == 0 && File.Exists(Paths.PricingFile)) return 0;
 
                 // Official Claude active models baseline
                 AddIfMissing(models, "claude-3-7-sonnet", 3.0, 15.0, 3.75, 6.0, 0.30);
@@ -534,34 +536,70 @@ namespace ClaudeUsageWidget
     /// <summary>Pengambil batas kuota resmi Antigravity dari Language Server Connect-RPC lokal (127.0.0.1).</summary>
     internal static class AntigravityRateFetcher
     {
-        private static readonly HttpClient Http;
+        private static readonly HttpClient Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(5), false, false);
         private static DateTime _lastFetch = DateTime.MinValue;
+        private static DateTime _lastAttempt = DateTime.MinValue;
         private static int _busy;
-
-        static AntigravityRateFetcher()
-        {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            Http = new HttpClient();
-            Http.Timeout = TimeSpan.FromSeconds(5);
-        }
 
         public static bool ShouldRefresh(bool force)
         {
-            if (force) return (DateTime.Now - _lastFetch).TotalSeconds >= 5;
-            return (DateTime.Now - _lastFetch).TotalMinutes >= 1;
+            DateTime now = DateTime.Now;
+            if (force) return (now - _lastAttempt).TotalSeconds >= 5;
+            if ((now - _lastFetch).TotalMinutes < 1) return false;
+            return (now - _lastAttempt).TotalMinutes >= 3;
+        }
+
+        private sealed class DaemonCandidate
+        {
+            public int Port;
+            public bool UseHttps;
+            public string Token;
+        }
+
+        private static async Task<bool> QueryCandidateAsync(DaemonCandidate cand)
+        {
+            try
+            {
+                string scheme = cand.UseHttps ? "https" : "http";
+                string url = scheme + "://127.0.0.1:" + cand.Port + "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+                string body = "{\"metadata\":{\"ideName\":\"antigravity\",\"extensionName\":\"antigravity\",\"locale\":\"en\"}}";
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, url))
+                {
+                    req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                    req.Headers.Add("Connect-Protocol-Version", "1");
+                    if (!string.IsNullOrEmpty(cand.Token))
+                        req.Headers.Add("X-Codeium-Csrf-Token", cand.Token);
+
+                    using (HttpResponseMessage resp = await Http.SendAsync(req).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                            return await FetchGetUserStatusFallbackAsync(cand.Port, cand.Token, cand.UseHttps).ConfigureAwait(false);
+
+                        string respText = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if (ParseAndSaveQuotaSummary(respText)) return true;
+                        return await FetchGetUserStatusFallbackAsync(cand.Port, cand.Token, cand.UseHttps).ConfigureAwait(false);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("antigravity.fetch", ex);
+                return false;
+            }
         }
 
         public static async Task<bool> FetchAndSaveAsync(int portOverride = 0)
         {
             if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return false;
+            _lastAttempt = DateTime.Now;
             try
             {
-                int port = portOverride;
-                bool useHttps = false;
-                string token = null;
-
-                // 1. Temukan hub_*.json di daemon directory (~/.gemini/antigravity/daemon)
-                if (port <= 0)
+                List<DaemonCandidate> candidates = new List<DaemonCandidate>();
+                if (portOverride > 0 && portOverride <= 65535)
+                {
+                    candidates.Add(new DaemonCandidate { Port = portOverride });
+                }
+                else
                 {
                     try
                     {
@@ -592,10 +630,12 @@ namespace ClaudeUsageWidget
                                             }
                                             if (!double.IsNaN(p) && p > 0 && p <= 65535)
                                             {
-                                                port = (int)p;
-                                                useHttps = httpsFallback;
-                                                token = J.Str(o, "csrfToken");
-                                                break;
+                                                candidates.Add(new DaemonCandidate
+                                                {
+                                                    Port = (int)p,
+                                                    UseHttps = httpsFallback,
+                                                    Token = J.Str(o, "csrfToken")
+                                                });
                                             }
                                         }
                                     }
@@ -607,32 +647,15 @@ namespace ClaudeUsageWidget
                     catch (Exception ex) { Log.Write("antigravity.daemon", ex); }
                 }
 
-                if (port <= 0 || port > 65535) return false;
-
-                // 2. Query RetrieveUserQuotaSummary via Connect-RPC
-                string scheme = useHttps ? "https" : "http";
-                string url = scheme + "://127.0.0.1:" + port + "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
-                string body = "{\"metadata\":{\"ideName\":\"antigravity\",\"extensionName\":\"antigravity\",\"locale\":\"en\"}}";
-                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, url))
+                for (int i = 0; i < candidates.Count; i++)
                 {
-                    req.Content = new StringContent(body, Encoding.UTF8, "application/json");
-                    req.Headers.Add("Connect-Protocol-Version", "1");
-                    if (!string.IsNullOrEmpty(token))
-                        req.Headers.Add("X-Codeium-Csrf-Token", token);
-
-                    using (HttpResponseMessage resp = await Http.SendAsync(req).ConfigureAwait(false))
+                    if (await QueryCandidateAsync(candidates[i]).ConfigureAwait(false))
                     {
-                        if (!resp.IsSuccessStatusCode)
-                            return await FetchGetUserStatusFallbackAsync(port, token, useHttps).ConfigureAwait(false);
-
-                        string respText = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        bool ok = ParseAndSaveQuotaSummary(respText);
-                        if (!ok) return await FetchGetUserStatusFallbackAsync(port, token, useHttps).ConfigureAwait(false);
-
                         _lastFetch = DateTime.Now;
                         return true;
                     }
                 }
+                return false;
             }
             catch (Exception ex)
             {
@@ -815,7 +838,6 @@ namespace ClaudeUsageWidget
 
                 if (double.IsNaN(used5h)) return false;
                 SaveRateLimitsFile(used5h, reset5h, double.NaN, DateTime.MinValue, pools);
-                _lastFetch = DateTime.Now;
                 return true;
             }
             catch (Exception ex)
@@ -856,17 +878,35 @@ namespace ClaudeUsageWidget
             List<string> rls = new List<string>();
             if (!double.IsNaN(used5h))
             {
-                double rUnix = reset5h != DateTime.MinValue ? (reset5h.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds : 0;
-                rls.Add(string.Format(CultureInfo.InvariantCulture,
-                    "    \"five_hour\": {{ \"used_percentage\": {0:F2}, \"resets_at\": {1} }}",
-                    used5h, (long)rUnix));
+                if (reset5h != DateTime.MinValue)
+                {
+                    double rUnix = (reset5h.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                    rls.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    \"five_hour\": {{ \"used_percentage\": {0:F2}, \"resets_at\": {1} }}",
+                        used5h, (long)rUnix));
+                }
+                else
+                {
+                    rls.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    \"five_hour\": {{ \"used_percentage\": {0:F2} }}",
+                        used5h));
+                }
             }
             if (!double.IsNaN(used7d))
             {
-                double rUnix = reset7d != DateTime.MinValue ? (reset7d.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds : 0;
-                rls.Add(string.Format(CultureInfo.InvariantCulture,
-                    "    \"seven_day\": {{ \"used_percentage\": {0:F2}, \"resets_at\": {1} }}",
-                    used7d, (long)rUnix));
+                if (reset7d != DateTime.MinValue)
+                {
+                    double rUnix = (reset7d.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                    rls.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    \"seven_day\": {{ \"used_percentage\": {0:F2}, \"resets_at\": {1} }}",
+                        used7d, (long)rUnix));
+                }
+                else
+                {
+                    rls.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    \"seven_day\": {{ \"used_percentage\": {0:F2} }}",
+                        used7d));
+                }
             }
 
             sb.AppendLine(string.Join(",\n", rls.ToArray()));
@@ -878,12 +918,19 @@ namespace ClaudeUsageWidget
                 foreach (KeyValuePair<string, LimitWindow> kv in pools)
                 {
                     if (kv.Value == null || !kv.Value.Available) continue;
-                    double rUnix = kv.Value.ResetsAt != DateTime.MinValue
-                        ? (kv.Value.ResetsAt.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds
-                        : 0;
-                    pLines.Add(string.Format(CultureInfo.InvariantCulture,
-                        "    {0}: {{ \"used_percentage\": {1:F2}, \"resets_at\": {2} }}",
-                        J.Ser.Serialize(kv.Key), kv.Value.UsedPercent, (long)rUnix));
+                    if (kv.Value.ResetsAt != DateTime.MinValue)
+                    {
+                        double rUnix = (kv.Value.ResetsAt.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                        pLines.Add(string.Format(CultureInfo.InvariantCulture,
+                            "    {0}: {{ \"used_percentage\": {1:F2}, \"resets_at\": {2} }}",
+                            J.Ser.Serialize(kv.Key), kv.Value.UsedPercent, (long)rUnix));
+                    }
+                    else
+                    {
+                        pLines.Add(string.Format(CultureInfo.InvariantCulture,
+                            "    {0}: {{ \"used_percentage\": {1:F2} }}",
+                            J.Ser.Serialize(kv.Key), kv.Value.UsedPercent));
+                    }
                 }
                 sb.AppendLine(string.Join(",\n", pLines.ToArray()));
                 sb.AppendLine("  }");
@@ -917,7 +964,7 @@ namespace ClaudeUsageWidget
     /// </summary>
     internal static class OllamaProbe
     {
-        private static readonly HttpClient Http = new HttpClient();
+        private static readonly HttpClient Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(15), false, false);
         public static volatile OllamaStatus Current = new OllamaStatus();
 
         public static OllamaStatus ParseResponse(string json)

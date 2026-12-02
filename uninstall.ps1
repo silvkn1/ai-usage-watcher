@@ -10,6 +10,7 @@ param(
     [switch]$RemoveData
 )
 $ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
 $appDir = Join-Path $env:LOCALAPPDATA 'AIUsageWatcher'
 $legacyAppDir = Join-Path $env:LOCALAPPDATA 'ClaudeUsageWidget'
 
@@ -95,6 +96,10 @@ if ($RemoveData) {
         Remove-Item $legacyAppDir -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path $legacyAppDir) { Write-Warning "Sebagian data legacy masih terkunci di: $legacyAppDir" }
         else { Write-Host "Data legacy dihapus: $legacyAppDir" }
+    }
+    $statusExport = Join-Path $env:USERPROFILE '.ai-usage-status.json'
+    if (Test-Path $statusExport) {
+        Remove-Item $statusExport -Force -ErrorAction SilentlyContinue
     }
 } elseif ((Test-Path $appDir) -or (Test-Path $legacyAppDir)) {
     Write-Host "Data dipertahankan (pakai -RemoveData untuk menghapus)"

@@ -4,7 +4,7 @@
 #>
 param([switch]$Package)
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
+$global:ProgressPreference = 'SilentlyContinue'
 $root = $PSScriptRoot
 $csc  = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
@@ -42,14 +42,8 @@ $src = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.
 if ($LASTEXITCODE -ne 0) { throw "Build gagal (exit $LASTEXITCODE)." }
 $legacyExe = Join-Path $dist 'ClaudeUsageWidget.exe'
 if (Test-Path $legacyExe) {
-    try { Remove-Item $legacyExe -Force -ErrorAction Stop }
-    catch {
-        $oldLeg = Join-Path $dist 'ClaudeUsageWidget.exe.old'
-        if (Test-Path $oldLeg) { try { Remove-Item $oldLeg -Force -ErrorAction SilentlyContinue } catch {} }
-        Move-Item $legacyExe $oldLeg -Force
-    }
+    try { Remove-Item $legacyExe -Force -ErrorAction SilentlyContinue } catch {}
 }
-Copy-Item "$dist\AIUsageWatcher.exe" $legacyExe -Force
 
 $extra = @(
     (Join-Path $root 'statusline\cuw-statusline.sh'),

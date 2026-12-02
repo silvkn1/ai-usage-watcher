@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Media;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ClaudeUsageWidget
@@ -41,23 +42,23 @@ namespace ClaudeUsageWidget
         private static void PlayOrFallback(string path, SystemSound fallback)
         {
             string p = path;
-            if (IsValidWavFile(p))
+            if (!string.IsNullOrWhiteSpace(p))
             {
-                string clean = p.Trim();
                 Task.Run(delegate
                 {
+                    if (!Monitor.TryEnter(Gate)) return;
                     try
                     {
-                        lock (Gate)
+                        if (IsValidWavFile(p))
                         {
-                            using (SoundPlayer sp = new SoundPlayer(clean))
+                            using (SoundPlayer sp = new SoundPlayer(p.Trim()))
                                 sp.PlaySync();
+                            return;
                         }
                     }
-                    catch
-                    {
-                        try { if (fallback != null) fallback.Play(); } catch { }
-                    }
+                    catch { }
+                    finally { Monitor.Exit(Gate); }
+                    try { if (fallback != null) fallback.Play(); } catch { }
                 });
                 return;
             }

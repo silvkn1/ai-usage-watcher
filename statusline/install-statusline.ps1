@@ -55,18 +55,14 @@ $legacyPsCmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + ($psWra
 $current = $null
 $slProp = $json.PSObject.Properties['statusLine']
 if ($null -ne $slProp -and $null -ne $slProp.Value) { $current = $slProp.Value.command }
-$isOurs = ($current -eq $bashCmd) -or ($current -eq $psCmd) -or ($current -eq $legacyPsCmd)
+$isOurs = ($current -match 'cuw-statusline\.(sh|ps1)')
 
 if ($Uninstall) {
     if (Test-Path $chainFile) {
         $orig = [IO.File]::ReadAllText($chainFile, $utf8).Trim()
         if ($orig) {
-            if ($null -ne $slProp -and $null -ne $slProp.Value) {
-                $json.statusLine.command = $orig
-            } else {
-                $json.PSObject.Properties.Remove('statusLine')
-                $json | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $orig })
-            }
+            $json.PSObject.Properties.Remove('statusLine')
+            $json | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $orig })
         } elseif ($isOurs) {
             $json.PSObject.Properties.Remove('statusLine')
         }
@@ -86,13 +82,8 @@ if ($Uninstall) {
     } elseif (-not $current) {
         [IO.File]::WriteAllText($chainFile, '', $utf8)
     }
-    if ($null -ne $slProp -and $null -ne $slProp.Value) {
-        $json.statusLine.command = $wrapperCmd
-        if (-not $json.statusLine.type) { $json.statusLine | Add-Member type 'command' }
-    } else {
-        $json.PSObject.Properties.Remove('statusLine')
-        $json | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $wrapperCmd })
-    }
+    $json.PSObject.Properties.Remove('statusLine')
+    $json | Add-Member statusLine ([pscustomobject]@{ type = 'command'; command = $wrapperCmd })
     Write-Host "Pembungkus statusline ($Shell) dipasang. Perintah lama disimpan di: $chainFile"
 }
 

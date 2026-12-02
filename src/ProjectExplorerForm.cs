@@ -178,7 +178,7 @@ namespace ClaudeUsageWidget
                 string summaryStr = string.Join("  ·  ", sumParts.ToArray());
                 string headText = anyProvData
                     ? (_days.Length == 30 ? L.T("proj.trends.summary", summaryStr) : L.T("proj.trends.summary_n", _days.Length, summaryStr))
-                    : L.T("proj.trends.empty");
+                    : (peak > 0 ? L.T("proj.trends.legacy") : L.T("proj.trends.empty"));
                 if (_monthlyBudget > 0 || _monthCost > 0)
                 {
                     double eom = BudgetForecast.EstimateMonthEnd(_monthCost, _days, DateTime.Now);
@@ -851,16 +851,20 @@ namespace ClaudeUsageWidget
             _sessMenu = new ContextMenuStrip();
             ToolStripMenuItem smFocus = new ToolStripMenuItem(L.T("proj.sess.focus"), null, delegate
             {
-                if (_sessionList.SelectedItems.Count == 0) return;
-                SessionCostRecord sr = _sessionList.SelectedItems[0].Tag as SessionCostRecord;
-                string p = SelectedSessionPath();
-                string hint = sr != null && !string.IsNullOrEmpty(sr.Project) ? sr.Project : (sr != null ? sr.Provider : null);
-                if (!ProcessHelper.FocusWindow(hint, p, sr != null ? sr.Provider : null) && p != null)
-                    ProcessHelper.OpenTerminal(p);
+                try
+                {
+                    if (_sessionList.SelectedItems.Count == 0) return;
+                    SessionCostRecord sr = _sessionList.SelectedItems[0].Tag as SessionCostRecord;
+                    string p = SelectedSessionPath();
+                    string hint = sr != null && !string.IsNullOrEmpty(sr.Project) ? sr.Project : (sr != null ? sr.Provider : null);
+                    if (!ProcessHelper.FocusWindow(hint, p, sr != null ? sr.Provider : null) && p != null)
+                        ProcessHelper.OpenTerminal(p);
+                }
+                catch (Exception ex) { Log.Write("proj.sess.focus", ex); }
             });
-            ToolStripMenuItem smFolder = new ToolStripMenuItem(L.T("proj.btn.folder"), null, delegate { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenFolder(p); });
-            ToolStripMenuItem smTerm = new ToolStripMenuItem(L.T("proj.btn.terminal"), null, delegate { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenTerminal(p); });
-            ToolStripMenuItem smCode = new ToolStripMenuItem(L.T("proj.btn.vscode"), null, delegate { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenVSCode(p); });
+            ToolStripMenuItem smFolder = new ToolStripMenuItem(L.T("proj.btn.folder"), null, delegate { try { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenFolder(p); } catch (Exception ex) { Log.Write("proj.sess.folder", ex); } });
+            ToolStripMenuItem smTerm = new ToolStripMenuItem(L.T("proj.btn.terminal"), null, delegate { try { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenTerminal(p); } catch (Exception ex) { Log.Write("proj.sess.term", ex); } });
+            ToolStripMenuItem smCode = new ToolStripMenuItem(L.T("proj.btn.vscode"), null, delegate { try { string p = SelectedSessionPath(); if (p != null) ProcessHelper.OpenVSCode(p); } catch (Exception ex) { Log.Write("proj.sess.code", ex); } });
             ToolStripMenuItem smCopyCompact = new ToolStripMenuItem(L.T("proj.sess.copycompact"), null, delegate { try { Clipboard.SetText("/compact"); } catch { } });
             ToolStripMenuItem smCopy = new ToolStripMenuItem(L.T("proj.sess.copydetail"), null, delegate { CopySelectedSession(); });
             _sessMenu.Items.Add(smFocus);

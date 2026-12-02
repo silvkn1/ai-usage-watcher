@@ -29,7 +29,7 @@ if [[ $flat =~ $re ]]; then
     now=$(date +%s)
   fi
   tmp="$dir/ratelimits.json.$$.tmp"
-  { printf '{"captured_at":%s,%s}' "$now" "${BASH_REMATCH[0]}" > "$tmp" && mv -f "$tmp" "$dir/ratelimits.json"; } 2>/dev/null
+  { printf '{"captured_at":%s,%s}' "$now" "${BASH_REMATCH[0]}" > "$tmp" && mv -f "$tmp" "$dir/ratelimits.json"; } 2>/dev/null || rm -f "$tmp" 2>/dev/null
 fi
 
 chain="$dir/statusline-chain.txt"

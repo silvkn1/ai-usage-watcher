@@ -34,7 +34,8 @@ if ($rlFragment) {
     $tmp = Join-Path $dir ("ratelimits.json." + $PID + "." + [Guid]::NewGuid().ToString("N") + ".tmp")
     $dst = Join-Path $dir 'ratelimits.json'
     [System.IO.File]::WriteAllText($tmp, ('{"captured_at":' + $now + ',' + $rlFragment + '}'), (New-Object System.Text.UTF8Encoding($false)))
-    Move-Item -Force $tmp $dst
+    try { Move-Item -Force $tmp $dst }
+    finally { if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue } }
 }
 
 $chain = Join-Path $dir 'statusline-chain.txt'
@@ -43,7 +44,7 @@ if ((Test-Path $chain) -and (Get-Item $chain).Length -gt 0) {
     if ($cmd) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $psi.Arguments = "/d /c $cmd"
+        $psi.Arguments = '/d /s /c "' + $cmd + '"'
         $psi.UseShellExecute = $false
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardOutput = $true
@@ -57,9 +58,14 @@ if ((Test-Path $chain) -and (Get-Item $chain).Length -gt 0) {
                     $p.StandardInput.Close()
                 } catch { }
                 $out = [Console]::OpenStandardOutput()
-                $p.StandardOutput.BaseStream.CopyTo($out)
-                $out.Flush()
-                if (-not $p.WaitForExit(5000)) { try { $p.Kill() } catch { } }
+                $copyTask = $p.StandardOutput.BaseStream.CopyToAsync($out)
+                if ($copyTask.Wait(5000)) {
+                    $out.Flush()
+                    if (-not $p.WaitForExit(1000)) { try { $p.Kill() } catch { } }
+                } else {
+                    try { $p.Kill() } catch { }
+                    try { $copyTask.Wait(200) } catch { }
+                }
             } finally {
                 $p.Dispose()
             }
