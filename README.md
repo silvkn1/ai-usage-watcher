@@ -265,8 +265,8 @@ ai-usage-watcher/
 - **100% Local Processing**: All conversation logs are processed strictly on your local machine. No analytics servers, telemetry, or prompt contents are ever uploaded.
 - **Prompt Sanitization**: The log scanner extracts only metadata (`usage`, `model`, `timestamp`, tool confirmation flags, `cwd`). Prompt and response bodies are discarded in memory and never written to disk.
 - **DPAPI Credential Encryption**: Admin API keys and webhook URLs are encrypted using Windows DPAPI (*Data Protection API*), scoped to your current Windows user profile.
-- **Hardened Update & Network Boundaries**: Auto-updater enforces HTTPS `github.com` / `api.github.com` hosts, SHA-256 verification, and Authenticode signature checks; webhook & localhost clients enforce strict SSRF and host-allowlist validation.
-- **Release Integrity & Code Signing Policy**: Tagged CI builds publish GitHub Build Provenance Attestations and support free OSS Authenticode signing via [SignPath.io](https://signpath.io/) / [SignPath Foundation](https://signpath.org/) — see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
+- **Hardened Update & Network Boundaries**: Auto-updater enforces HTTPS `github.com` / `api.github.com` hosts, fail-closed SHA-256 verification, and Authenticode signer continuity once signed builds ship; webhook & localhost clients enforce strict SSRF and host-allowlist validation.
+- **Release Integrity & Code Signing Status**: Tagged CI builds publish `SHA256SUMS.txt` and GitHub SLSA Build Provenance Attestations. Release binaries are currently unsigned (Authenticode code signing is planned/pending) — see [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
 
 ---
 

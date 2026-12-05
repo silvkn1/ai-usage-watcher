@@ -1,14 +1,18 @@
-# Code Signing Policy
+# Code Signing & Release Verification Policy
 
-## Signing Service
+## Current Release Verification Status
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **Authenticode Code Signing**: **Not yet active** — published release binaries are currently unsigned. An OSS certificate application (e.g., [SignPath Foundation](https://signpath.org/)) is deferred until the project establishes broader community adoption, or a dedicated publisher certificate is provisioned.
+- **Active Integrity Controls**:
+  - **Reproducible Tag Builds**: Official releases are compiled from version-controlled source on GitHub Actions (`.github/workflows/ci.yml`) triggered by release tags (`v*`).
+  - **SHA-256 Verification**: Every release publishes `SHA256SUMS.txt`; `AutoUpdater` enforces fail-closed SHA-256 verification before extracting or applying updates (plus Authenticode signer continuity once signed builds ship).
+  - **SLSA Build Provenance Attestation**: Public tag releases attach GitHub Build Provenance Attestations, verifiable with `gh attestation verify AIUsageWatcher.exe --owner silvkn1`.
 
 ## Source Repository & Trusted Builds
 
 - **Repository**: `https://github.com/silvkn1/ai-usage-watcher`
 - **Build System**: GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
-- Only binaries compiled directly from version-controlled source on GitHub Actions from tagged releases (`v*`) are submitted for release code signing. Locally built binaries are never submitted.
+- Only binaries compiled directly from version-controlled source on GitHub Actions from tagged releases (`v*`) are published on GitHub Releases with `SHA256SUMS.txt` and SLSA provenance attestations (and ready for Authenticode signing via `SIGNPATH_ENABLED=true` once a certificate is provisioned). Locally built binaries are never published as official releases.
 
 ## Team Roles
 
@@ -16,7 +20,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 - **Reviewers**: `silvkn1`
 - **Approvers**: `silvkn1`
 
-Pull requests and release tags are reviewed by the project maintainer prior to release signing.
+Pull requests and release tags are reviewed by the project maintainer prior to release publishing.
 
 ## Privacy Policy
 
