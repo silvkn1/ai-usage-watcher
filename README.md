@@ -39,7 +39,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="AI Usage Watcher Demo — Claude Code session, Mini Pill, Hover Expand, and 5h Quota Bar" width="840" />
+  <img src="docs/img/demo.webp" alt="AI Usage Watcher Demo — Claude Code session, Mini Pill, Hover Expand, and 5h Quota Bar" width="840" />
 </p>
 
 ---

@@ -39,7 +39,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/demo.gif" alt="Demo AI Usage Watcher — Buka Claude Code, Pill HUD, Hover Dashboard, dan Bar Kuota 5 Jam Berkurang" width="840" />
+  <img src="docs/img/demo.webp" alt="Demo AI Usage Watcher — Buka Claude Code, Pill HUD, Hover Dashboard, dan Bar Kuota 5 Jam Berkurang" width="840" />
 </p>
 
 ---
