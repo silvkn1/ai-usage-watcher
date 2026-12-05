@@ -110,6 +110,7 @@ namespace ClaudeUsageWidget
         private int _cardTotalPages = 1;
         private readonly List<KeyValuePair<string, Rectangle>> _cardRects = new List<KeyValuePair<string, Rectangle>>();
         private readonly List<KeyValuePair<Rectangle, string>> _limitBarTips = new List<KeyValuePair<Rectangle, string>>();
+        private readonly List<KeyValuePair<Rectangle, string>> _paceMarkerTips = new List<KeyValuePair<Rectangle, string>>();
         private Rectangle _cardsSwitchRect = Rectangle.Empty;
         private Rectangle _ctxCopyRect = Rectangle.Empty;
         private Rectangle _ctxTermRect = Rectangle.Empty;
@@ -138,8 +139,13 @@ namespace ClaudeUsageWidget
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             BackColor = Palette.Bg;
+            BackdropOpacityPercent = 90;
             DoubleBuffered = true;
             Text = L.AppName;
+            _pillTip.ShowAlways = true;
+            _pillTip.InitialDelay = 180;
+            _pillTip.ReshowDelay = 80;
+            _pillTip.AutoPopDelay = 12000;
             try { Icon ic = AppIcon.Get(); if (ic != null) Icon = ic; } catch { }
             SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         }
@@ -180,7 +186,7 @@ namespace ClaudeUsageWidget
         {
             base.OnHandleCreated(e);
             try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }  // sudut membulat Win11
-            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
+            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
             Relayout();
         }
 
@@ -212,7 +218,7 @@ namespace ClaudeUsageWidget
         public void ApplyTheme()
         {
             BackColor = Palette.Bg;
-            if (IsHandleCreated) DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
+            if (IsHandleCreated) DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
             Relayout();
             Invalidate();
         }
@@ -308,9 +314,24 @@ namespace ClaudeUsageWidget
 
         private void CheckHover()
         {
-            if ((!_dockTop && !_compact) || !_expanded) return;
-            bool menuOpen = ContextMenuStrip != null && ContextMenuStrip.Visible;
-            if (menuOpen || Bounds.Contains(Cursor.Position) || MouseButtons != MouseButtons.None)
+            CheckHoverAt(Cursor.Position, Visible);
+        }
+
+        internal void CheckHoverAt(Point cursorPos, bool isVisible)
+        {
+            if (!_dockTop && !_compact) return;
+            if (!_expanded)
+            {
+                if (isVisible && Bounds.Contains(cursorPos))
+                {
+                    _expanded = true;
+                    _outsideSince = DateTime.MinValue;
+                    Relayout();
+                }
+                return;
+            }
+            bool menuOpen = SuppressDismiss || (ContextMenuStrip != null && ContextMenuStrip.Visible);
+            if (menuOpen || Bounds.Contains(cursorPos) || MouseButtons != MouseButtons.None)
             {
                 _outsideSince = DateTime.MinValue;
                 return;
@@ -335,6 +356,15 @@ namespace ClaudeUsageWidget
         public int DockCenterY { get; set; }
         /// <summary>Jenis efek latar belakang Windows 11: "solid", "acrylic", "mica", "mica-alt".</summary>
         public string Backdrop { get; set; }
+        /// <summary>Opasitas efek blur (30–100%) saat backdrop aktif.</summary>
+        public int BackdropOpacityPercent { get; set; }
+
+        public void ApplyBackdrop()
+        {
+            if (!IsHandleCreated) return;
+            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
+            Invalidate();
+        }
 
         private Screen DockScreen()
         {
@@ -1058,7 +1088,10 @@ namespace ClaudeUsageWidget
             int pillW = right - x;
             Rectangle pillRect = new Rectangle(x, y, pillW, rh);
 
-            using (SolidBrush pb = new SolidBrush(ThemeUtil.Blend(Palette.Track, Palette.Bg, 0.35)))
+            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
+            Color pillBase = ThemeUtil.Blend(Palette.Track, Palette.Bg, 0.35);
+            Color pillBg = glass ? Color.FromArgb(Palette.IsLight ? 44 : 38, pillBase) : pillBase;
+            using (SolidBrush pb = new SolidBrush(pillBg))
                 g.FillRectangle(pb, pillRect);
 
             SessionStatusSummary sess = _vm != null && _vm.Usage != null ? _vm.Usage.Sessions : null;
@@ -1080,13 +1113,13 @@ namespace ClaudeUsageWidget
                     FillPillBar(g, x + 1, y + 1, segW - 1, Math.Max(0, rh - 2), bPct, double.NaN, Palette.ForPercent(bPct), s);
                 }
                 string costText = Fmt.UsdShort(_vm.Usage.TodayTotal.Cost);
-                TextRenderer.DrawText(g, costText, _fBody, new Rectangle(x + pad, y, segW - pad * 2, rh), Palette.Text,
+                DrawTextUi(g, costText, _fBody, new Rectangle(x + pad, y, segW - pad * 2, rh), Palette.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 double rwMins = RunwayEstimator.EstimateMinutes(_vm.Limits, _vm.Usage);
                 string rwText = rwMins > 0 ? L.T("pill.runway", Fmt.Runway(rwMins)) : Fmt.Tokens(_vm.Usage.TodayTotal.Total);
                 int seg2X = x + segW + 1;
-                TextRenderer.DrawText(g, rwText, _fBody, new Rectangle(seg2X + pad, y, mainRight - seg2X - pad * 2, rh), Palette.Dim,
+                DrawTextUi(g, rwText, _fBody, new Rectangle(seg2X + pad, y, mainRight - seg2X - pad * 2, rh), Palette.Dim,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 using (Pen dp = new Pen(Palette.Track, 1f))
@@ -1115,7 +1148,7 @@ namespace ClaudeUsageWidget
                 }
                 Rectangle r3 = new Rectangle(x + segW * 2 + pad, y, mainW - segW * 2 - pad * 2, rh);
                 string costText = _vm != null && _vm.Usage != null ? Fmt.UsdShort(_vm.Usage.TodayTotal.Cost) : "$0.00";
-                TextRenderer.DrawText(g, costText, _fBody, r3, Palette.Text,
+                DrawTextUi(g, costText, _fBody, r3, Palette.Text,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 // Dividers
@@ -1143,7 +1176,7 @@ namespace ClaudeUsageWidget
                 }
                 Rectangle r2 = new Rectangle(x + segW + pad, y, mainW - segW - pad * 2, rh);
                 string costText = _vm != null && _vm.Usage != null ? Fmt.UsdShort(_vm.Usage.TodayTotal.Cost) : "$0.00";
-                TextRenderer.DrawText(g, costText, _fBody, r2, Palette.Text,
+                DrawTextUi(g, costText, _fBody, r2, Palette.Text,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 using (Pen dp = new Pen(Palette.Track, 1f))
@@ -1152,7 +1185,7 @@ namespace ClaudeUsageWidget
             else
             {
                 Rectangle r0 = new Rectangle(x + pad, y, mainW - pad * 2, rh);
-                TextRenderer.DrawText(g, L.T("set.noproviders"), _fBody, r0, Palette.Dim,
+                DrawTextUi(g, L.T("set.noproviders"), _fBody, r0, Palette.Dim,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
@@ -1174,7 +1207,7 @@ namespace ClaudeUsageWidget
                     string runTxt = "●" + sess.RunningCount;
                     int rw = TextRenderer.MeasureText(g, runTxt, _fSmall, new Size(badgeW, rh), TextFormatFlags.NoPadding).Width;
                     Color runCol = _pulsePhase ? Palette.Amber : ThemeUtil.Blend(Palette.Amber, Palette.Text, 0.35);
-                    TextRenderer.DrawText(g, runTxt, _fSmall, new Rectangle(bx, y, rw + 2, rh), runCol,
+                    DrawTextUi(g, runTxt, _fSmall, new Rectangle(bx, y, rw + 2, rh), runCol,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     bx += rw + gap;
                 }
@@ -1184,7 +1217,7 @@ namespace ClaudeUsageWidget
                     string cTxt = "?" + sess.ConfirmCount;
                     int cw = TextRenderer.MeasureText(g, cTxt, _fSmall, new Size(badgeW, rh), TextFormatFlags.NoPadding).Width;
                     Color cCol = _pulsePhase ? Palette.ConfirmColor : ThemeUtil.Blend(Palette.ConfirmColor, Palette.Text, 0.30);
-                    TextRenderer.DrawText(g, cTxt, _fSmall, new Rectangle(bx, y, cw + 2, rh), cCol,
+                    DrawTextUi(g, cTxt, _fSmall, new Rectangle(bx, y, cw + 2, rh), cCol,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     bx += cw + gap;
                 }
@@ -1192,7 +1225,7 @@ namespace ClaudeUsageWidget
                 {
                     string doneTxt = "✓" + sess.DoneCount;
                     int dw = TextRenderer.MeasureText(g, doneTxt, _fSmall, new Size(badgeW, rh), TextFormatFlags.NoPadding).Width;
-                    TextRenderer.DrawText(g, doneTxt, _fSmall, new Rectangle(bx, y, dw + 2, rh), Palette.Green,
+                    DrawTextUi(g, doneTxt, _fSmall, new Rectangle(bx, y, dw + 2, rh), Palette.Green,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
                 if (sess.ConfirmCount > 0 || sess.DoneCount > 0)
@@ -1203,7 +1236,8 @@ namespace ClaudeUsageWidget
                 }
             }
 
-            using (Pen pp = new Pen(Palette.Border, 1f))
+            Color pillBorder = glass ? Color.FromArgb(Palette.IsLight ? 95 : 80, Palette.Border) : Palette.Border;
+            using (Pen pp = new Pen(pillBorder, 1f))
                 g.DrawRectangle(pp, x, y, Math.Max(0, pillW - 1), Math.Max(0, rh - 1));
         }
 
@@ -1262,7 +1296,7 @@ namespace ClaudeUsageWidget
                 textX += shift;
                 textW = Math.Max(0, w - shift);
             }
-            TextRenderer.DrawText(g, PillText(col), _fBody, new Rectangle(textX, y, textW, rh), col.TitleColor,
+            DrawTextUi(g, PillText(col), _fBody, new Rectangle(textX, y, textW, rh), col.TitleColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
@@ -1300,7 +1334,7 @@ namespace ClaudeUsageWidget
             return string.Join(", ", sub.ToArray()) + " +" + (items.Count - max);
         }
 
-        private static void DrawPillProgress(Graphics g, CardCol col, int segX, int segY, int segW, int segH, float s)
+        private void DrawPillProgress(Graphics g, CardCol col, int segX, int segY, int segW, int segH, float s)
         {
             if (col == null || segW <= 0 || segH <= 0) return;
             LimitWindow w = col.Limit5;
@@ -1315,6 +1349,14 @@ namespace ClaudeUsageWidget
             if (!double.IsNaN(elapsed)) marker = Opts.ShowRemaining ? 1.0 - elapsed : elapsed;
 
             FillPillBar(g, segX, segY, segW, segH, pct, marker, barCol, s);
+            if (!double.IsNaN(marker))
+            {
+                int mx = segX + (int)Math.Round(segW * Math.Max(0, Math.Min(1, marker)));
+                int hitPad = Math.Max(4, (int)Math.Round(5f * s));
+                string mTip = BuildPaceMarkerTooltip(col.Title, "5h", w, Pace.FiveHourSecs, DateTime.Now, Opts.ShowRemaining);
+                if (!string.IsNullOrEmpty(mTip))
+                    _paceMarkerTips.Add(new KeyValuePair<Rectangle, string>(new Rectangle(mx - hitPad, segY, hitPad * 2 + 1, segH), mTip));
+            }
         }
 
         private static void FillPillBar(Graphics g, int x, int y, int w, int h, double pct, double marker, Color barCol, float s)
@@ -1362,9 +1404,13 @@ namespace ClaudeUsageWidget
 
         private void DrawCardCol(Graphics g, CardCol col, Rectangle rect, float s, int titleRightPad = 0)
         {
-            using (SolidBrush bg = new SolidBrush(ThemeUtil.Blend(Palette.Surface, Palette.Bg, Palette.IsLight ? 0.30 : 0.45)))
+            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
+            Color cardBase = ThemeUtil.Blend(Palette.Surface, Palette.Bg, Palette.IsLight ? 0.30 : 0.45);
+            Color cardBg = glass ? Color.FromArgb(Palette.IsLight ? 95 : 85, cardBase) : cardBase;
+            Color cardBorder = glass ? Color.FromArgb(Palette.IsLight ? 95 : 80, Palette.Border) : Palette.Border;
+            using (SolidBrush bg = new SolidBrush(cardBg))
                 g.FillRectangle(bg, rect);
-            using (Pen border = new Pen(Palette.Border, 1f))
+            using (Pen border = new Pen(cardBorder, 1f))
                 g.DrawRectangle(border, rect);
 
             int pad = (int)(6 * s);
@@ -1374,7 +1420,7 @@ namespace ClaudeUsageWidget
 
             int titleH = (int)(16 * s);
             Rectangle titleRect = new Rectangle(cx, cy, Math.Max(20, cw - titleRightPad), titleH);
-            TextRenderer.DrawText(g, col.Title ?? "", _fTitle, titleRect, col.TitleColor,
+            DrawTextUi(g, col.Title ?? "", _fTitle, titleRect, col.TitleColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             cy += titleH + (int)(3 * s);
 
@@ -1387,9 +1433,9 @@ namespace ClaudeUsageWidget
                 Rectangle useRect = new Rectangle(cx, cy, cw, useH);
                 string leftStr = Fmt.Tokens(col.Today.Total);
                 string rightStr = "≈" + Fmt.Usd(col.Today.Cost);
-                TextRenderer.DrawText(g, leftStr, _fSmall, useRect, Palette.Text,
+                DrawTextUi(g, leftStr, _fSmall, useRect, Palette.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, rightStr, _fSmall, useRect, Palette.Dim,
+                DrawTextUi(g, rightStr, _fSmall, useRect, Palette.Dim,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 cy += useH + (int)(2 * s);
 
@@ -1398,7 +1444,7 @@ namespace ClaudeUsageWidget
                     int saveH = (int)(12 * s);
                     Rectangle saveRect = new Rectangle(cx, cy, cw, saveH);
                     string saveStr = "⚡ " + L.T("cache.saved", Fmt.Usd(col.Today.Saved), (int)Math.Round(col.Today.CacheHit * 100));
-                    TextRenderer.DrawText(g, saveStr, _fSmall, saveRect, Palette.Green,
+                    DrawTextUi(g, saveStr, _fSmall, saveRect, Palette.Green,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                     cy += saveH + (int)(2 * s);
                 }
@@ -1417,13 +1463,34 @@ namespace ClaudeUsageWidget
                     string mTok = Fmt.Tokens(sorted[i].Value.Total);
                     int tokW = TextRenderer.MeasureText(g, mTok, _fSmall, new Size(cw, modH), TextFormatFlags.NoPadding).Width + (int)(6 * s);
                     Rectangle nameRect = new Rectangle(cx, cy, Math.Max(10, cw - tokW), modH);
-                    TextRenderer.DrawText(g, mName, _fSmall, nameRect, Palette.Dim,
+                    DrawTextUi(g, mName, _fSmall, nameRect, Palette.Dim,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                    TextRenderer.DrawText(g, mTok, _fSmall, modRect, Palette.Dim,
+                    DrawTextUi(g, mTok, _fSmall, modRect, Palette.Dim,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     cy += modH;
                 }
             }
+        }
+
+        internal static string BuildPaceMarkerTooltip(string cardTitle, string label, LimitWindow w, double windowSecs, DateTime now, bool showRemaining)
+        {
+            if (w == null || !w.Available || (w.ResetsAt != DateTime.MinValue && w.ResetsAt <= now)) return null;
+            double e = Pace.ElapsedAt(w, now, windowSecs);
+            if (double.IsNaN(e)) return null;
+
+            int used = (int)Math.Round(Math.Max(0, Math.Min(100, w.UsedPercent)));
+            int rem = 100 - used;
+            int elapsedPct = (int)Math.Round(Math.Max(0, Math.Min(100, e * 100.0)));
+            int remTimePct = 100 - elapsedPct;
+            int delta = used - elapsedPct;
+            string tag = string.IsNullOrEmpty(cardTitle) ? (label ?? "") : (cardTitle + " " + (label ?? "")).Trim();
+
+            List<string> lines = new List<string>();
+            lines.Add(L.T("pace.tip.title", tag));
+            lines.Add(showRemaining ? L.T("pace.tip.rem", remTimePct, rem) : L.T("pace.tip.used", elapsedPct, used));
+            lines.Add(showRemaining ? L.T("pace.tip.guide.rem") : L.T("pace.tip.guide.used"));
+            lines.Add(delta > 5 ? L.T("pace.tip.status.fast", delta) : (delta < -5 ? L.T("pace.tip.status.slow", -delta) : L.T("pace.tip.status.even")));
+            return string.Join("\n", lines.ToArray());
         }
 
         internal static string BuildLimitBarTooltip(string cardTitle, string label, LimitWindow w, double windowSecs, DateTime now)
@@ -1454,14 +1521,14 @@ namespace ClaudeUsageWidget
             Rectangle tr = new Rectangle(cx, cy, cw, lineH);
             if (w == null || !w.Available)
             {
-                TextRenderer.DrawText(g, label + "  " + L.T("na"), _fSmall, tr, Palette.Dim,
+                DrawTextUi(g, label + "  " + L.T("na"), _fSmall, tr, Palette.Dim,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 cy += lineH + (int)(6 * s);
                 return;
             }
             if (w.IsStale)
             {
-                TextRenderer.DrawText(g, label + "  " + L.T("reset.short"), _fSmall, tr, Palette.Dim,
+                DrawTextUi(g, label + "  " + L.T("reset.short"), _fSmall, tr, Palette.Dim,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 cy += lineH + (int)(6 * s);
                 return;
@@ -1477,12 +1544,12 @@ namespace ClaudeUsageWidget
                 rStr = !string.IsNullOrEmpty(allow) ? (until + " · " + allow) : (until + " (" + Fmt.Clock(w.ResetsAt) + ")");
             }
             int lW = TextRenderer.MeasureText(g, lStr, _fSmall, new Size(cw, lineH), TextFormatFlags.NoPadding).Width + (int)(4 * s);
-            TextRenderer.DrawText(g, lStr, _fSmall, tr, Palette.Text,
+            DrawTextUi(g, lStr, _fSmall, tr, Palette.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (!string.IsNullOrEmpty(rStr) && cw - lW > (int)(20 * s))
             {
                 Rectangle rr = new Rectangle(cx + lW, cy, Math.Max(10, cw - lW), lineH);
-                TextRenderer.DrawText(g, rStr, _fSmall, rr, Palette.Dim,
+                DrawTextUi(g, rStr, _fSmall, rr, Palette.Dim,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
             cy += lineH;
@@ -1505,11 +1572,39 @@ namespace ClaudeUsageWidget
                 int mx = cx + (int)(cw * Math.Max(0, Math.Min(1, markerPos)));
                 using (Pen mp = new Pen(Palette.Text, Math.Max(1.2f, 1.2f * s)))
                     g.DrawLine(mp, mx, by - 1, mx, by + bh + 1);
+                int hitPad = Math.Max(5, (int)Math.Round(6f * s));
+                string mTip = BuildPaceMarkerTooltip(cardTitle, label, w, windowSecs, DateTime.Now, Opts.ShowRemaining);
+                if (!string.IsNullOrEmpty(mTip))
+                    _paceMarkerTips.Add(new KeyValuePair<Rectangle, string>(new Rectangle(mx - hitPad, by - 4, hitPad * 2 + 1, bh + 9), mTip));
             }
             string barTip = BuildLimitBarTooltip(cardTitle, label, w, windowSecs, DateTime.Now);
             if (!string.IsNullOrEmpty(barTip))
                 _limitBarTips.Add(new KeyValuePair<Rectangle, string>(new Rectangle(cx, startCy, cw, Math.Max(lineH, (by + bh + 2) - startCy)), barTip));
             cy += bh + (int)(4 * s);
+        }
+
+        private void DrawTextUi(Graphics g, string text, Font font, Rectangle rect, Color color, TextFormatFlags flags)
+        {
+            if (!DwmBackdrop.IsBackdropActive(Backdrop))
+            {
+                TextRenderer.DrawText(g, text, font, rect, color, flags);
+                return;
+            }
+            if (string.IsNullOrEmpty(text) || rect.Width <= 0 || rect.Height <= 0) return;
+            using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
+                sf.Alignment = (flags & TextFormatFlags.HorizontalCenter) != 0
+                    ? StringAlignment.Center
+                    : ((flags & TextFormatFlags.Right) != 0 ? StringAlignment.Far : StringAlignment.Near);
+                sf.LineAlignment = (flags & TextFormatFlags.VerticalCenter) != 0
+                    ? StringAlignment.Center
+                    : ((flags & TextFormatFlags.Bottom) != 0 ? StringAlignment.Far : StringAlignment.Near);
+                sf.Trimming = (flags & TextFormatFlags.EndEllipsis) != 0 ? StringTrimming.EllipsisCharacter : StringTrimming.None;
+                if ((flags & TextFormatFlags.NoPrefix) != 0) sf.HotkeyPrefix = HotkeyPrefix.None;
+                using (SolidBrush br = new SolidBrush(color))
+                    g.DrawString(text, font, br, new RectangleF(rect.X, rect.Y, rect.Width, rect.Height), sf);
+            }
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -1518,9 +1613,7 @@ namespace ClaudeUsageWidget
             {
                 CompositingMode prev = e.Graphics.CompositingMode;
                 e.Graphics.CompositingMode = CompositingMode.SourceCopy;
-                int alpha = (Backdrop == "acrylic") ? 222 : 185;
-                Color bg = Palette.IsLight ? Color.FromArgb(alpha, 245, 245, 248) : Color.FromArgb(alpha, 22, 22, 26);
-                using (SolidBrush b = new SolidBrush(bg))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
                 {
                     e.Graphics.FillRectangle(b, ClientRectangle);
                 }
@@ -1537,13 +1630,14 @@ namespace ClaudeUsageWidget
             EnsureFonts();
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = DwmBackdrop.IsBackdropActive(Backdrop) ? TextRenderingHint.AntiAliasGridFit : TextRenderingHint.ClearTypeGridFit;
             float s = DpiScale;
             int pad = ShowCompact ? 0 : (int)(10 * s);
             int y = pad, x = pad, right = ClientSize.Width - pad;
             _sparkN = 0;   // diisi ulang saat baris grafik digambar
             _cardRects.Clear();
             _limitBarTips.Clear();
+            _paceMarkerTips.Clear();
             _cardsSwitchRect = Rectangle.Empty;
             _ctxCopyRect = Rectangle.Empty;
             _ctxTermRect = Rectangle.Empty;
@@ -1596,7 +1690,7 @@ namespace ClaudeUsageWidget
                                 _cardsSwitchRect = new Rectangle(crect.Right - padC - bw, crect.Y + padC - 1, bw, bh);
                                 using (SolidBrush swBg = new SolidBrush(ThemeUtil.Blend(Palette.Accent, Palette.Surface, 0.72)))
                                     g.FillRectangle(swBg, _cardsSwitchRect);
-                                TextRenderer.DrawText(g, r.PageBadge, _fSmall, _cardsSwitchRect, Palette.Accent,
+                                DrawTextUi(g, r.PageBadge, _fSmall, _cardsSwitchRect, Palette.Accent,
                                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                             }
                             cx += cw + colGap;
@@ -1616,7 +1710,7 @@ namespace ClaudeUsageWidget
                         ctxRx -= tw;
                         _ctxTermRect = new Rectangle(ctxRx, btnY, tw, ctxH);
                         using (SolidBrush ctxTb = new SolidBrush(Palette.Surface)) g.FillRectangle(ctxTb, _ctxTermRect);
-                        TextRenderer.DrawText(g, tTxt, _fSmall, _ctxTermRect, Palette.Dim,
+                        DrawTextUi(g, tTxt, _fSmall, _ctxTermRect, Palette.Dim,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                         ctxRx -= (int)(4 * s);
                     }
@@ -1625,11 +1719,11 @@ namespace ClaudeUsageWidget
                     ctxRx -= ctxCw;
                     _ctxCopyRect = new Rectangle(ctxRx, btnY, ctxCw, ctxH);
                     using (SolidBrush ctxCb = new SolidBrush(ThemeUtil.Blend(r.Color, Palette.Surface, 0.75))) g.FillRectangle(ctxCb, _ctxCopyRect);
-                    TextRenderer.DrawText(g, cTxt, _fSmall, _ctxCopyRect, Palette.Text,
+                    DrawTextUi(g, cTxt, _fSmall, _ctxCopyRect, Palette.Text,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                     Rectangle lblRect = new Rectangle(x, y, Math.Max(10, ctxRx - x - (int)(6 * s)), ctxH);
-                    TextRenderer.DrawText(g, r.Left ?? "", _fSmall, lblRect, Palette.Dim,
+                    DrawTextUi(g, r.Left ?? "", _fSmall, lblRect, Palette.Dim,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
                     int ctxBh = Math.Max(3, (int)(5 * s));
@@ -1689,11 +1783,11 @@ namespace ClaudeUsageWidget
                 Rectangle leftRect = rightW > 0 && rightW < rect.Width - (int)(30 * s)
                     ? new Rectangle(rect.X, rect.Y, rect.Width - rightW, rect.Height)
                     : rect;
-                TextRenderer.DrawText(g, leftText ?? "", f, leftRect, left, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                DrawTextUi(g, leftText ?? "", f, leftRect, left, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 if (!string.IsNullOrEmpty(rightText))
                 {
                     Color rightCol = r.ClickDone ? Palette.Green : (r.Kind == Kind.Title || dimKind ? Palette.Dim : r.Color);
-                    TextRenderer.DrawText(g, rightText, f, rect, rightCol,
+                    DrawTextUi(g, rightText, f, rect, rightCol,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     if (r.ClickDone)
                     {
@@ -1760,9 +1854,12 @@ namespace ClaudeUsageWidget
 
         private void DrawHeaderIconBtn(Graphics g, Rectangle r, string glyph)
         {
-            using (SolidBrush br = new SolidBrush(Palette.Surface)) g.FillRectangle(br, r);
-            using (Pen pn = new Pen(Palette.Border, 1f)) g.DrawRectangle(pn, r.X, r.Y, r.Width - 1, r.Height - 1);
-            TextRenderer.DrawText(g, glyph, _fSmall, r, Palette.Dim,
+            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
+            Color fill = glass ? Color.FromArgb(Palette.IsLight ? 115 : 95, Palette.Surface) : Palette.Surface;
+            Color bdr = glass ? Color.FromArgb(Palette.IsLight ? 110 : 90, Palette.Border) : Palette.Border;
+            using (SolidBrush br = new SolidBrush(fill)) g.FillRectangle(br, r);
+            using (Pen pn = new Pen(bdr, 1f)) g.DrawRectangle(pn, r.X, r.Y, r.Width - 1, r.Height - 1);
+            DrawTextUi(g, glyph, _fSmall, r, Palette.Dim,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
@@ -1775,12 +1872,12 @@ namespace ClaudeUsageWidget
             {
                 ackW = TextRenderer.MeasureText(g, r.Right, _fSmall, new Size(120, rh), TextFormatFlags.NoPadding).Width + (int)(8 * s);
                 _pillDoneRect = new Rectangle(right - ackW, y, ackW, rh);
-                TextRenderer.DrawText(g, r.Right, _fSmall, _pillDoneRect, Palette.Green,
+                DrawTextUi(g, r.Right, _fSmall, _pillDoneRect, Palette.Green,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
             string lbl = (r.Left ?? "Sessions") + ":";
             int lw = TextRenderer.MeasureText(g, lbl, _fSmall, new Size(120, rh), TextFormatFlags.NoPadding).Width + (int)(6 * s);
-            TextRenderer.DrawText(g, lbl, _fSmall, new Rectangle(x, y, lw, rh), Palette.Dim,
+            DrawTextUi(g, lbl, _fSmall, new Rectangle(x, y, lw, rh), Palette.Dim,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
             int cx = x + lw;
@@ -1825,7 +1922,7 @@ namespace ClaudeUsageWidget
                 Rectangle cr = new Rectangle(cx, chipTop, Math.Min(cw, Math.Max(16, maxChipRight - cx)), chipH);
                 using (SolidBrush cb = new SolidBrush(Color.FromArgb(Palette.IsLight ? 38 : 48, col))) g.FillRectangle(cb, cr);
                 using (Pen cp = new Pen(Color.FromArgb(140, col), 1f)) g.DrawRectangle(cp, cr.X, cr.Y, cr.Width - 1, cr.Height - 1);
-                TextRenderer.DrawText(g, txt, _fSmall, cr, col,
+                DrawTextUi(g, txt, _fSmall, cr, col,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 cx += cr.Width + chipGap;
             }
@@ -1853,9 +1950,16 @@ namespace ClaudeUsageWidget
                 tip = L.T("hud.btn.zen.tip");
             else if (!_popup && !_titleCompactRect.IsEmpty && _titleCompactRect.Contains(loc))
                 tip = L.T("hud.btn.pill.tip");
-            else if (!_cardsSwitchRect.IsEmpty && _cardsSwitchRect.Contains(loc))
+            else if (_paceMarkerTips.Count > 0)
+            {
+                for (int i = 0; i < _paceMarkerTips.Count; i++)
+                {
+                    if (_paceMarkerTips[i].Key.Contains(loc)) { tip = _paceMarkerTips[i].Value; break; }
+                }
+            }
+            if (tip == null && !_cardsSwitchRect.IsEmpty && _cardsSwitchRect.Contains(loc))
                 tip = L.T("cards.page.tip");
-            else if (sess != null && (sess.RunningCount > 0 || sess.ConfirmCount > 0 || sess.DoneCount > 0) &&
+            else if (tip == null && sess != null && (sess.RunningCount > 0 || sess.ConfirmCount > 0 || sess.DoneCount > 0) &&
                      ((ShowCompact && !_pillSessionRect.IsEmpty && _pillSessionRect.Contains(loc)) ||
                       (!ShowCompact && !_sessRowRect.IsEmpty && _sessRowRect.Contains(loc))))
             {
@@ -1866,7 +1970,7 @@ namespace ClaudeUsageWidget
                 if (sess.ConfirmCount > 0 || sess.DoneCount > 0) lines.Add(L.T("sess.clear.hint"));
                 tip = string.Join("\n", lines.ToArray());
             }
-            else if (!ShowCompact && _limitBarTips.Count > 0)
+            else if (tip == null && !ShowCompact && _limitBarTips.Count > 0)
             {
                 for (int i = 0; i < _limitBarTips.Count; i++)
                 {
@@ -1878,6 +1982,13 @@ namespace ClaudeUsageWidget
             {
                 _lastTipText = tip;
                 _pillTip.SetToolTip(this, tip);
+                if (IsHandleCreated && Visible)
+                {
+                    if (!string.IsNullOrEmpty(tip))
+                        _pillTip.Show(tip, this, Math.Max(0, loc.X + 10), Math.Max(0, loc.Y + 18), 12000);
+                    else
+                        _pillTip.Hide(this);
+                }
             }
         }
 
@@ -1885,7 +1996,12 @@ namespace ClaudeUsageWidget
         {
             base.OnMouseLeave(e);
             if (_hoverBar != -1) { _hoverBar = -1; Invalidate(); }
-            if (_lastTipText != null) { _lastTipText = null; _pillTip.SetToolTip(this, null); }
+            if (_lastTipText != null)
+            {
+                _lastTipText = null;
+                _pillTip.SetToolTip(this, null);
+                if (IsHandleCreated) _pillTip.Hide(this);
+            }
         }
 
         private void RecordCardRect(CardCol col, Rectangle rect)
@@ -1929,6 +2045,8 @@ namespace ClaudeUsageWidget
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && ContextMenuStrip != null && ContextMenuStrip.Visible)
+                ContextMenuStrip.Close(ToolStripDropDownCloseReason.AppClicked);
             if (e.Button == MouseButtons.Left && IsInteractiveRectHit(e.Location))
             {
                 if (e.Clicks == 1)

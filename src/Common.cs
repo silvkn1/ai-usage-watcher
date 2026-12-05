@@ -527,33 +527,107 @@ namespace ClaudeUsageWidget
             return null;
         }
 
+        private static bool IsNonTargetProcess(string processName)
+        {
+            if (string.IsNullOrWhiteSpace(processName)) return false;
+            string p = processName.Trim();
+            return string.Equals(p, "ms-teams", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "teams", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "outlook", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "olk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "slack", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "discord", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "chrome", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "msedge", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "firefox", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "brave", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "opera", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "vivaldi", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "explorer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "whatsapp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "telegram", StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider)
         {
+            return ScoreWindowMatch(title, hint, cwd, provider, null);
+        }
+
+        internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider, string processName)
+        {
             if (string.IsNullOrWhiteSpace(title)) return 0;
+            if (IsNonTargetProcess(processName)) return 0;
+
+            bool isAgProvider = !string.IsNullOrEmpty(provider) &&
+                provider.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isAgProc = !string.IsNullOrEmpty(processName) &&
+                processName.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (isAgProvider)
+            {
+                if (isAgProc)
+                {
+                    return (title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        (!string.IsNullOrWhiteSpace(hint) && title.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0))
+                        ? 5 : 4;
+                }
+                if (!string.IsNullOrEmpty(processName)) return 0;
+                if (title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) < 0) return 0;
+                if (title.IndexOf("Microsoft Teams", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf("Google Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf("Microsoft Edge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf("Mozilla Firefox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return 0;
+                return 4;
+            }
+
             bool matched = !string.IsNullOrWhiteSpace(hint) && title.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0;
             if (!matched && !string.IsNullOrWhiteSpace(cwd))
             {
-                string leaf = Path.GetFileName(cwd.TrimEnd('\\', '/'));
+                string trimmedCwd = cwd.TrimEnd('\\', '/');
+                string leaf = Path.GetFileName(trimmedCwd);
                 if (!string.IsNullOrWhiteSpace(leaf) && title.IndexOf(leaf, StringComparison.OrdinalIgnoreCase) >= 0)
                     matched = true;
                 else
                 {
-                    // Also check worktree grandparent name (e.g. proj/.worktrees/branch -> proj)
-                    string parent = Path.GetDirectoryName(cwd.TrimEnd('\\', '/'));
-                    string gparent = !string.IsNullOrEmpty(parent) ? Path.GetDirectoryName(parent) : null;
-                    string gname = !string.IsNullOrEmpty(gparent) ? Path.GetFileName(gparent) : null;
-                    if (!string.IsNullOrWhiteSpace(gname) && title.IndexOf(gname, StringComparison.OrdinalIgnoreCase) >= 0)
-                        matched = true;
+                    // Also check worktree grandparent name strictly for .worktrees / worktrees (e.g. proj/.worktrees/branch -> proj)
+                    string parent = Path.GetDirectoryName(trimmedCwd);
+                    string parentName = !string.IsNullOrEmpty(parent) ? Path.GetFileName(parent) : null;
+                    if (string.Equals(parentName, ".worktrees", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(parentName, "worktrees", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string gparent = Path.GetDirectoryName(parent);
+                        string gname = !string.IsNullOrEmpty(gparent) ? Path.GetFileName(gparent) : null;
+                        if (!string.IsNullOrWhiteSpace(gname) && title.IndexOf(gname, StringComparison.OrdinalIgnoreCase) >= 0)
+                            matched = true;
+                    }
                 }
             }
             if (!matched) return 0;
 
             int score = 1;
-            bool isIdeWin = title.IndexOf("Visual Studio Code", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            bool isIdeProc = !string.IsNullOrEmpty(processName) && (
+                string.Equals(processName, "Code", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "Code - Insiders", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "Cursor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "Windsurf", StringComparison.OrdinalIgnoreCase) ||
+                isAgProc);
+            bool isTermProc = !string.IsNullOrEmpty(processName) && (
+                string.Equals(processName, "WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "pwsh", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "powershell", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "cmd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "conhost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "wezterm-gui", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(processName, "alacritty", StringComparison.OrdinalIgnoreCase));
+            bool isIdeWin = isIdeProc ||
+                title.IndexOf("Visual Studio Code", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Cursor", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Windsurf", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isTermWin = title.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            bool isTermWin = isTermProc ||
+                title.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("PowerShell", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("pwsh", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("cmd.exe", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -561,10 +635,7 @@ namespace ClaudeUsageWidget
             if (isIdeWin || isTermWin) score = 2;
             if (!string.IsNullOrEmpty(provider))
             {
-                if (provider.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0)
-                    score = 4;
-                else if ((provider.IndexOf("Cline", StringComparison.OrdinalIgnoreCase) >= 0 || provider.IndexOf("Copilot", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                if ((provider.IndexOf("Cline", StringComparison.OrdinalIgnoreCase) >= 0 || provider.IndexOf("Copilot", StringComparison.OrdinalIgnoreCase) >= 0) &&
                     isIdeWin)
                     score = 4;
                 else if (isTermWin)
@@ -584,6 +655,25 @@ namespace ClaudeUsageWidget
             try
             {
                 uint selfPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+                Dictionary<uint, string> pidNames = new Dictionary<uint, string>();
+                try
+                {
+                    System.Diagnostics.Process[] procs = System.Diagnostics.Process.GetProcesses();
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        try
+                        {
+                            pidNames[(uint)procs[i].Id] = procs[i].ProcessName;
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { procs[i].Dispose(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+
                 IntPtr best = IntPtr.Zero;
                 int bestScore = 0;
                 EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
@@ -596,9 +686,11 @@ namespace ClaudeUsageWidget
                     if (len <= 0 || len > 512) return true;
                     StringBuilder sb = new StringBuilder(len + 1);
                     if (GetWindowText(hWnd, sb, sb.Capacity) <= 0) return true;
-                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider);
+                    string procName = null;
+                    pidNames.TryGetValue(pid, out procName);
+                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider, procName);
                     if (sc > bestScore) { bestScore = sc; best = hWnd; }
-                    return sc < 4;
+                    return sc < 5;
                 }, IntPtr.Zero);
                 if (best != IntPtr.Zero)
                 {

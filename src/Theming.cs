@@ -200,25 +200,63 @@ namespace ClaudeUsageWidget
             }
         }
 
+        public static int ResolveFloatingAccentColor(string type, bool isDark, int opacityPercent)
+        {
+            if (opacityPercent < 30) opacityPercent = 30;
+            if (opacityPercent > 100) opacityPercent = 100;
+
+            int baseAlpha, r, g, b;
+            if (type == "mica")
+            {
+                baseAlpha = isDark ? 0xA6 : 0xB2;
+                r = isDark ? 32 : 238;
+                g = isDark ? 33 : 241;
+                b = isDark ? 39 : 246;
+            }
+            else if (type == "mica-alt")
+            {
+                baseAlpha = isDark ? 0xBC : 0xC4;
+                r = isDark ? 18 : 226;
+                g = isDark ? 20 : 232;
+                b = isDark ? 26 : 240;
+            }
+            else
+            {
+                baseAlpha = isDark ? 0x88 : 0x96;
+                r = isDark ? 24 : 244;
+                g = isDark ? 24 : 246;
+                b = isDark ? 30 : 250;
+            }
+
+            int a = Math.Max(0x28, Math.Min(0xE0, (int)Math.Round(baseAlpha * (opacityPercent / 100.0))));
+            return unchecked((a << 24) | (b << 16) | (g << 8) | r);
+        }
+
         public static void Apply(IntPtr hwnd, string type, bool isDark)
+        {
+            Apply(hwnd, type, isDark, 90);
+        }
+
+        public static void Apply(IntPtr hwnd, string type, bool isDark, int opacityPercent)
         {
             if (hwnd == IntPtr.Zero) return;
             try
             {
                 DarkUi.TitleBar(hwnd, isDark);
                 bool win11_22h2 = IsWindows11 && Environment.OSVersion.Version.Build >= 22621;
-                if (string.IsNullOrEmpty(type) || type == "solid" || type == "none")
+                if (win11_22h2)
                 {
-                    if (win11_22h2)
-                    {
-                        int none = BACKDROP_NONE;
-                        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, 4);
-                    }
-                    else if (IsWindows11)
-                    {
-                        int micaOff = 0;
-                        DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaOff, 4);
-                    }
+                    int none = BACKDROP_NONE;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, 4);
+                }
+                else if (IsWindows11)
+                {
+                    int micaOff = 0;
+                    DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaOff, 4);
+                }
+
+                if (!IsBackdropActive(type))
+                {
                     SetCompositionAccent(hwnd, 0, 0);
                     MARGINS zero = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 0 };
                     DwmExtendFrameIntoClientArea(hwnd, ref zero);
@@ -227,29 +265,7 @@ namespace ClaudeUsageWidget
 
                 MARGINS margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
                 DwmExtendFrameIntoClientArea(hwnd, ref margins);
-
-                if (win11_22h2)
-                {
-                    SetCompositionAccent(hwnd, 0, 0);
-                    int bType = BACKDROP_ACRYLIC;
-                    if (type == "mica") bType = BACKDROP_MICA;
-                    else if (type == "mica-alt") bType = BACKDROP_MICA_ALT;
-                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref bType, 4);
-                }
-                else
-                {
-                    if (IsWindows11 && (type == "mica" || type == "mica-alt"))
-                    {
-                        SetCompositionAccent(hwnd, 0, 0);
-                        int micaVal = 1;
-                        DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaVal, 4);
-                    }
-                    else
-                    {
-                        int gradientColor = isDark ? unchecked((int)0xCC202024) : unchecked((int)0xCCF4F5F7);
-                        SetCompositionAccent(hwnd, 4, gradientColor); // ACCENT_ENABLE_ACRYLICBLURBEHIND
-                    }
-                }
+                SetCompositionAccent(hwnd, 4, ResolveFloatingAccentColor(type, isDark, opacityPercent)); // ACCENT_ENABLE_ACRYLICBLURBEHIND
             }
             catch (Exception ex)
             {
@@ -399,6 +415,70 @@ namespace ClaudeUsageWidget
                 catch { }
             }
             return _icon;
+        }
+    }
+
+    internal static class ContextMenuDismiss
+    {
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        internal static bool ShouldDismissForForeground(IntPtr fg, uint fgPid, uint selfPid, IntPtr initialFg, bool fgOwnedBySelf)
+        {
+            if (fgOwnedBySelf) return fgPid != selfPid;
+            return fg != IntPtr.Zero && fg != initialFg && fgPid != selfPid;
+        }
+
+        public static void EnableOutsideClickDismiss(ContextMenuStrip menu)
+        {
+            if (menu == null) return;
+            menu.AutoClose = true;
+            Timer watchTimer = new Timer();
+            watchTimer.Interval = 100;
+            IntPtr initialFg = IntPtr.Zero;
+            bool fgOwnedBySelf = false;
+            uint selfPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+
+            menu.Opened += delegate
+            {
+                try
+                {
+                    if (!menu.IsDisposed && menu.IsHandleCreated)
+                        SetForegroundWindow(menu.Handle);
+                }
+                catch { }
+                IntPtr fg = GetForegroundWindow();
+                uint fgPid = 0;
+                if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+                initialFg = fg;
+                fgOwnedBySelf = (fg != IntPtr.Zero && fgPid == selfPid);
+                watchTimer.Start();
+            };
+
+            watchTimer.Tick += delegate
+            {
+                if (menu.IsDisposed || !menu.Visible)
+                {
+                    watchTimer.Stop();
+                    return;
+                }
+                IntPtr fg = GetForegroundWindow();
+                uint fgPid = 0;
+                if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+                if (ShouldDismissForForeground(fg, fgPid, selfPid, initialFg, fgOwnedBySelf))
+                {
+                    watchTimer.Stop();
+                    try { menu.Close(ToolStripDropDownCloseReason.AppFocusChange); } catch { }
+                }
+            };
+
+            menu.Closed += delegate { watchTimer.Stop(); };
+            menu.Disposed += delegate
+            {
+                watchTimer.Stop();
+                watchTimer.Dispose();
+            };
         }
     }
 }

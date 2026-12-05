@@ -121,6 +121,7 @@ namespace ClaudeUsageWidget
                 buttons.FlowDirection = FlowDirection.RightToLeft; buttons.AutoSize = true; buttons.Dock = DockStyle.Bottom;
                 buttons.Padding = new Padding(12, 8, 12, 10);
                 _cancelBtn = new Button(); _cancelBtn.Text = L.T("set.cancel"); _cancelBtn.DialogResult = DialogResult.Cancel; _cancelBtn.AutoSize = true;
+                _cancelBtn.Click += delegate { if (!Modal) Hide(); };
                 _applyBtn = new Button(); _applyBtn.Text = L.T("set.apply"); _applyBtn.AutoSize = true; _applyBtn.Click += OnApply;
                 _saveBtn = new Button(); _saveBtn.Text = L.T("set.save"); _saveBtn.AutoSize = true; _saveBtn.Click += OnSave;
                 buttons.Controls.Add(_cancelBtn);
@@ -1486,14 +1487,32 @@ namespace ClaudeUsageWidget
             if (_cb != null && _cb.Apply != null) _cb.Apply();
         }
 
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!Modal && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
         private void OnSave(object sender, EventArgs e)
         {
             if (!SaveToConfig()) return;
             Palette.Apply(ThemeUtil.ResolveLight(_cfg.Theme));
             ApplyTheme();
             if (_cb != null && _cb.Apply != null) _cb.Apply();
-            DialogResult = DialogResult.OK;
-            Close();
+            if (Modal)
+            {
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            else
+            {
+                Hide();
+            }
         }
 
         private void ApplyCurrencyRateFormat(string sym)

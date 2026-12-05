@@ -4399,6 +4399,199 @@ namespace Tests
                 catch { }
             }
         }
+
+        public static void Test_FocusWindow_Antigravity_NeverMatchesTeamsOrUsername()
+        {
+            string agCwd = @"C:\Users\william\.gemini\antigravity";
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", "ms-teams"),
+                "Microsoft Teams window containing Windows username must score 0");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Antigravity chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", "ms-teams"),
+                "Microsoft Teams window mentioning Antigravity must still score 0");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", null),
+                "Grandparent username must not leak as match when processName is null");
+            Assert.Equal(5, ProcessHelper.ScoreWindowMatch("widget-claude - Antigravity", "Antigravity", agCwd, "Antigravity", "Antigravity"),
+                "Actual Antigravity process window with matching title must score 5");
+            Assert.Equal(4, ProcessHelper.ScoreWindowMatch("Manager", "Antigravity", agCwd, "Antigravity", "Antigravity"),
+                "Actual Antigravity process window must still score 4 even if title omits Antigravity");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "myproj", @"C:\Users\william\dev\myproj", "Claude", "ms-teams"),
+                "Non-target Teams process must score 0 for any provider");
+            Assert.True(ProcessHelper.ScoreWindowMatch("myproj - Windows Terminal", "", @"d:\dev\myproj\.worktrees\feat-1", "Claude", "WindowsTerminal") >= 3,
+                "Worktree grandparent matching must continue to work for .worktrees");
+        }
+
+        public static void Test_ContextMenuDismiss_OutsideClickLogic()
+        {
+            IntPtr h1 = new IntPtr(101);
+            IntPtr h2 = new IntPtr(202);
+            Assert.False(ContextMenuDismiss.ShouldDismissForForeground(h1, 500, 500, h1, true),
+                "Should not dismiss while own window/menu holds foreground");
+            Assert.True(ContextMenuDismiss.ShouldDismissForForeground(h2, 999, 500, h1, true),
+                "Must dismiss when another process gains foreground while owned by self");
+            Assert.False(ContextMenuDismiss.ShouldDismissForForeground(h1, 999, 500, h1, false),
+                "Should not dismiss when foreground stayed unchanged on initial non-self window");
+            Assert.True(ContextMenuDismiss.ShouldDismissForForeground(h2, 888, 500, h1, false),
+                "Must dismiss when another external window becomes foreground");
+
+            using (ContextMenuStrip cm = new ContextMenuStrip())
+            {
+                cm.AutoClose = false;
+                ContextMenuDismiss.EnableOutsideClickDismiss(cm);
+                Assert.True(cm.AutoClose, "EnableOutsideClickDismiss must ensure AutoClose is true");
+            }
+        }
+
+        public static void Test_PaceMarker_HoverTooltip_UsedAndRemaining()
+        {
+            string prevLang = L.Lang;
+            try
+            {
+                using (FloatingForm ff = new FloatingForm())
+                {
+                    FieldInfo fiTip = typeof(FloatingForm).GetField("_pillTip", BindingFlags.NonPublic | BindingFlags.Instance);
+                    ToolTip tipCtrl = fiTip != null ? fiTip.GetValue(ff) as ToolTip : null;
+                    Assert.NotNull(tipCtrl, "_pillTip must exist");
+                    Assert.True(tipCtrl.ShowAlways, "_pillTip.ShowAlways must be true for WS_EX_NOACTIVATE widget");
+                }
+
+                DateTime now = DateTime.Now;
+                LimitWindow fastWin = new LimitWindow { Available = true, UsedPercent = 75, ResetsAt = now.AddHours(3) }; // elapsed 40%
+                LimitWindow noResetWin = new LimitWindow { Available = true, UsedPercent = 50, ResetsAt = DateTime.MinValue };
+
+                L.Set("id");
+                string idUsed = FloatingForm.BuildPaceMarkerTooltip("Claude Code", "5h", fastWin, Pace.FiveHourSecs, now, false);
+                Assert.NotNull(idUsed, "ID used pace marker tooltip must not be null");
+                Assert.True(idUsed.Contains("Garis putih"), "ID popup must explain Garis putih");
+                Assert.True(idUsed.Contains("Bar di kanan garis"), "Used mode must show right-of-line rule");
+                Assert.True(idUsed.Contains("+35% lebih cepat"), "Fast pace must show +35% delta");
+
+                L.Set("en");
+                string enRem = FloatingForm.BuildPaceMarkerTooltip("Antigravity", "5h", fastWin, Pace.FiveHourSecs, now, true);
+                Assert.NotNull(enRem, "EN remaining pace marker tooltip must not be null");
+                Assert.True(enRem.Contains("White line"), "EN popup must explain White line");
+                Assert.True(enRem.Contains("Bar left of line"), "ShowRemaining mode must show left-of-line rule");
+
+                Assert.True(FloatingForm.BuildPaceMarkerTooltip("Claude Code", "5h", noResetWin, Pace.FiveHourSecs, now, false) == null,
+                    "Window without ResetsAt has no white line so returns null");
+            }
+            finally
+            {
+                L.Set(prevLang);
+            }
+        }
+
+        public static void Test_FloatingForm_HoverExpandInTimer_And_SettingsModeless()
+        {
+            // 1. CheckHoverAt expands compact widget on cursor entry and ignores outside cursor
+            using (FloatingForm ff = new FloatingForm())
+            {
+                ff.SetData(new ViewModel { ScanClaude = true, Usage = new UsageSnapshot { Ready = true }, Limits = new RateLimitSnapshot() });
+                ff.Compact = true;
+                ff.Show();
+                Application.DoEvents();
+                Assert.True(ff.Compact, "Widget should start in Compact mode");
+
+                FieldInfo fiExpanded = typeof(FloatingForm).GetField("_expanded", BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.False((bool)fiExpanded.GetValue(ff), "Widget starts collapsed before hover");
+
+                Point outside = new Point(ff.Left - 50, ff.Top - 50);
+                ff.CheckHoverAt(outside, true);
+                Assert.False((bool)fiExpanded.GetValue(ff), "Outside cursor must not expand widget");
+
+                Point inside = new Point(ff.Left + Math.Max(1, ff.Width / 2), ff.Top + Math.Max(1, ff.Height / 2));
+                ff.CheckHoverAt(inside, true);
+                Assert.True((bool)fiExpanded.GetValue(ff), "CheckHoverAt inside bounds must expand widget even if OnMouseEnter was skipped");
+            }
+
+            // 2. SettingsForm modeless open + cancel/UserClosing hides without disposing and reopens cleanly
+            AppConfig cfg = new AppConfig();
+            using (SettingsForm sf = new SettingsForm(cfg, new SettingsCallbacks()))
+            {
+                sf.PrepareForOpen();
+                sf.Show();
+                Application.DoEvents();
+                Assert.True(sf.Visible && !sf.Modal, "SettingsForm opened via Show() must be visible and modeless");
+
+                FieldInfo fiCancel = typeof(SettingsForm).GetField("_cancelBtn", BindingFlags.NonPublic | BindingFlags.Instance);
+                Button cancelBtn = fiCancel.GetValue(sf) as Button;
+                cancelBtn.PerformClick();
+                Application.DoEvents();
+                Assert.False(sf.IsDisposed, "Cancel on modeless SettingsForm must keep instance alive");
+                Assert.False(sf.Visible, "Cancel on modeless SettingsForm must hide the dialog");
+
+                sf.PrepareForOpen();
+                sf.Show();
+                Application.DoEvents();
+                Assert.True(sf.Visible, "Modeless SettingsForm must reopen cleanly");
+            }
+        }
+
+        public static void Test_Backdrop_FloatingAccentColors_And_Paint()
+        {
+            // 1. Distinct ABGR accent tints across acrylic / mica / mica-alt in both dark & light themes
+            int darkAcr = DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 90);
+            int darkMica = DwmBackdrop.ResolveFloatingAccentColor("mica", true, 90);
+            int darkAlt = DwmBackdrop.ResolveFloatingAccentColor("mica-alt", true, 90);
+            Assert.True(darkAcr != darkMica && darkMica != darkAlt && darkAcr != darkAlt, "Dark modes must use distinct blur tints");
+
+            int lightAcr = DwmBackdrop.ResolveFloatingAccentColor("acrylic", false, 90);
+            int lightMica = DwmBackdrop.ResolveFloatingAccentColor("mica", false, 90);
+            int lightAlt = DwmBackdrop.ResolveFloatingAccentColor("mica-alt", false, 90);
+            Assert.True(lightAcr != lightMica && lightMica != lightAlt && lightAcr != lightAlt, "Light modes must use distinct blur tints");
+
+            // 2. Opacity scaling & safety clamp [0x28 .. 0xE0]
+            int aLow = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 40) >> 24) & 0xFF;
+            int aMid = (darkAcr >> 24) & 0xFF;
+            int aHigh = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 100) >> 24) & 0xFF;
+            Assert.True(aLow < aMid && aMid <= aHigh, "Blur alpha must scale monotonically with opacityPercent");
+
+            int aMinClamp = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 0) >> 24) & 0xFF;
+            int aMaxClamp = (DwmBackdrop.ResolveFloatingAccentColor("mica-alt", false, 200) >> 24) & 0xFF;
+            Assert.True(aMinClamp >= 0x28 && aMaxClamp <= 0xE0, "Blur alpha must stay clamped in [0x28, 0xE0]");
+
+            // 3. Paint FloatingForm cleanly across all 4 modes x 2 themes x 2 layouts (Full + Compact Mini Pill)
+            bool prevLight = Palette.IsLight;
+            try
+            {
+                string[] modes = new[] { "solid", "acrylic", "mica", "mica-alt" };
+                bool[] themes = new[] { false, true };
+                ViewModel vm = new ViewModel
+                {
+                    ScanClaude = true,
+                    ScanGemini = true,
+                    Usage = new UsageSnapshot { Ready = true },
+                    Limits = new RateLimitSnapshot
+                    {
+                        FiveHour = new LimitWindow { Available = true, UsedPercent = 42, ResetsAt = DateTime.Now.AddHours(2) },
+                        SevenDay = new LimitWindow { Available = true, UsedPercent = 65, ResetsAt = DateTime.Now.AddDays(3) }
+                    }
+                };
+                for (int ti = 0; ti < themes.Length; ti++)
+                {
+                    Palette.Apply(themes[ti]);
+                    for (int mi = 0; mi < modes.Length; mi++)
+                    {
+                        using (FloatingForm ff = new FloatingForm())
+                        {
+                            ff.Backdrop = modes[mi];
+                            ff.BackdropOpacityPercent = 85;
+                            ff.SetData(vm);
+                            ff.ApplyTheme();
+                            using (Bitmap bmpFull = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
+                                ff.DrawToBitmap(bmpFull, new Rectangle(0, 0, ff.Width, ff.Height));
+
+                            ff.Compact = true;
+                            ff.ApplyBackdrop();
+                            using (Bitmap bmpCompact = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
+                                ff.DrawToBitmap(bmpCompact, new Rectangle(0, 0, ff.Width, ff.Height));
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Palette.Apply(prevLight);
+            }
+        }
     }
 
     public static class TestRunner

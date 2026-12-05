@@ -30,7 +30,7 @@ namespace ClaudeUsageWidget
         private FileSystemWatcher _logWatcher, _appWatcher, _geminiWatcher, _codexWatcher, _hooksWatcher, _gemCliWatcher;
         private readonly SynchronizationContext _ui;
         private volatile bool _disposed;
-        private bool _exiting, _companionBusy, _settingsAppliedInDialog;
+        private bool _exiting, _companionBusy;
         private DateTime _lastAgActivity = DateTime.MinValue;
         private ProjectExplorerForm _explorerDlg;
         private SetupWizardForm _wizardDlg;
@@ -287,6 +287,7 @@ namespace ClaudeUsageWidget
             {
                 _popup = new FloatingForm(true);
                 _popup.Backdrop = _cfg.Backdrop;
+                _popup.BackdropOpacityPercent = _cfg.OpacityPercent;
                 _popup.Dismissed += delegate { _popupHiddenAt = DateTime.Now; };
                 _popup.DoneSessionsClicked += delegate { AcknowledgeDoneSessions(); };
                 _popup.SessionMenuRequested += delegate(object s, MouseEventArgs me) { ShowSessionJumpMenu(_popup, me.Location); };
@@ -406,7 +407,8 @@ namespace ClaudeUsageWidget
         private void FocusOrOpenSession(string hint, string cwd, string provider)
         {
             if (ProcessHelper.FocusWindow(hint, cwd, provider)) return;
-            if (!string.IsNullOrEmpty(cwd) && Directory.Exists(cwd))
+            if (!string.Equals(provider, "Antigravity", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(cwd) && Directory.Exists(cwd))
                 ProcessHelper.OpenTerminal(cwd);
         }
 
@@ -783,6 +785,7 @@ namespace ClaudeUsageWidget
                     sm.Items.Add(new ToolStripMenuItem(L.T("sess.menu.ackall"), null, delegate { AcknowledgeDoneSessions(); }));
                 }
                 MenuTheme.Apply(sm);
+                ContextMenuDismiss.EnableOutsideClickDismiss(sm);
                 _sessionJumpMenu = sm;
                 FloatingForm ownerForm = anchor as FloatingForm;
                 if (ownerForm != null) ownerForm.SuppressDismiss = true;
@@ -1026,6 +1029,7 @@ namespace ClaudeUsageWidget
                 UpdateMarkSessionsMenu();
                 MenuTheme.Apply(m);
             };
+            ContextMenuDismiss.EnableOutsideClickDismiss(m);
             return m;
         }
 
@@ -1397,9 +1401,12 @@ namespace ClaudeUsageWidget
         /// Opacity 100%. Saat klik-tembus (yang butuh WS_EX_LAYERED) aktif, batasi ke 99%.</summary>
         private void ApplyOpacity()
         {
-            double o = _cfg.OpacityPercent / 100.0;
+            _float.BackdropOpacityPercent = _cfg.OpacityPercent;
+            bool useGlassOpacity = DwmBackdrop.IsBackdropActive(_cfg.Backdrop) && !_cfg.ClickThrough;
+            double o = useGlassOpacity ? 1.0 : (_cfg.OpacityPercent / 100.0);
             if (_cfg.ClickThrough && o > 0.99) o = 0.99;
             _float.Opacity = o;
+            if (useGlassOpacity && _float.IsHandleCreated) _float.ApplyBackdrop();
         }
 
         private void SetClickThrough(bool on)
@@ -1407,6 +1414,7 @@ namespace ClaudeUsageWidget
             _cfg.ClickThrough = on;
             ApplyOpacity();
             _float.ClickThrough = on;
+            if (!on && DwmBackdrop.IsBackdropActive(_cfg.Backdrop) && _float.IsHandleCreated) _float.ApplyBackdrop();
             _miClickThrough.Checked = on;
             _cfg.Save();
             SyncAltHoverTimer();
@@ -1500,7 +1508,6 @@ namespace ClaudeUsageWidget
                 };
                 cb.Apply = delegate
                 {
-                    _settingsAppliedInDialog = true;
                     ApplyConfigChanges(_settingsOldEdge, _settingsOldMonitor);
                     _settingsOldEdge = _cfg.DockEdge;
                     _settingsOldMonitor = _cfg.DockMonitor;
@@ -1519,11 +1526,10 @@ namespace ClaudeUsageWidget
             }
             _settingsOldEdge = _cfg.DockEdge;
             _settingsOldMonitor = _cfg.DockMonitor;
-            _settingsAppliedInDialog = false;
             SettingsForm f = EnsureSettingsForm();
             f.PrepareForOpen();
-            if (f.ShowDialog() != DialogResult.OK) return;
-            if (!_settingsAppliedInDialog) ApplyConfigChanges(_settingsOldEdge, _settingsOldMonitor);
+            f.Show();
+            f.Activate();
         }
 
         private void ShowWizard()

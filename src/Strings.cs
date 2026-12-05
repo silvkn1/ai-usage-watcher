@@ -583,6 +583,14 @@ namespace ClaudeUsageWidget
             { "bar.tip.reset",         new[] { "Resets in {0} ({1})", "Reset dalam {0} ({1})" } },
             { "cards.page.tip",        new[] { "Click or scroll mouse wheel to switch page", "Klik atau gulir mouse untuk ganti halaman" } },
             { "set.refresh.secs",      new[] { "Auto-refresh interval (seconds, 15-300)", "Interval refresh otomatis (detik, 15-300)" } },
+            { "pace.tip.title",        new[] { "White line = Time pace marker ({0})", "Garis putih = Penanda laju waktu ({0})" } },
+            { "pace.tip.used",         new[] { "Time elapsed: {0}% · Quota used: {1}%", "Waktu lewat: {0}% · Kuota terpakai: {1}%" } },
+            { "pace.tip.rem",          new[] { "Time left: {0}% · Quota left: {1}%", "Sisa waktu: {0}% · Sisa kuota: {1}%" } },
+            { "pace.tip.guide.used",   new[] { "Bar past right of line = faster than time (burning fast) · Left = safe", "Bar di kanan garis = lebih cepat dari waktu (boros) · Di kiri = aman" } },
+            { "pace.tip.guide.rem",    new[] { "Bar left of line = running out before reset (fast) · Right = safe", "Bar di kiri garis = habis sebelum reset (boros) · Di kanan = aman" } },
+            { "pace.tip.status.fast",  new[] { "Status: +{0}% faster than ideal pace", "Status: +{0}% lebih cepat dari laju ideal" } },
+            { "pace.tip.status.slow",  new[] { "Status: -{0}% slower than ideal pace (safe)", "Status: -{0}% lebih lambat dari laju ideal (aman)" } },
+            { "pace.tip.status.even",  new[] { "Status: On pace with window time", "Status: Sesuai laju waktu window" } },
         };
     }
 }
