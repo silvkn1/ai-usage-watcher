@@ -31,6 +31,7 @@ namespace ClaudeUsageWidget
         private readonly SynchronizationContext _ui;
         private volatile bool _disposed;
         private bool _exiting, _companionBusy, _settingsAppliedInDialog;
+        private DateTime _lastAgActivity = DateTime.MinValue;
         private ProjectExplorerForm _explorerDlg;
         private SetupWizardForm _wizardDlg;
         private Form _aboutDlg;
@@ -131,6 +132,8 @@ namespace ClaudeUsageWidget
             _scanner.AntigravityQuota7dTokens = _cfg.AntigravityQuota7dTokens;
             _history = HistoryStore.Load();
             Opts.ShowRemaining = _cfg.ShowRemaining;
+            Opts.RefreshIntervalSec = _cfg.RefreshIntervalSec;
+            AntigravityRateFetcher.RefreshIntervalSeconds = _cfg.RefreshIntervalSec;
 
             Palette.Apply(ThemeUtil.ResolveLight(_cfg.Theme));
             _float = new FloatingForm();
@@ -208,7 +211,7 @@ namespace ClaudeUsageWidget
             SyncAltHoverTimer();
 
             _tick = new System.Windows.Forms.Timer();
-            _tick.Interval = 60 * 1000;
+            _tick.Interval = Math.Max(15, _cfg.RefreshIntervalSec) * 1000;
             _tick.Tick += delegate { OnTick(); };
             _tick.Start();
 
@@ -1715,6 +1718,10 @@ namespace ClaudeUsageWidget
             SyncAltHoverTimer();
             if (!_cfg.ProbeEnabled) _probeFailed = null;
             Opts.ShowRemaining = _cfg.ShowRemaining;
+            Opts.RefreshIntervalSec = _cfg.RefreshIntervalSec;
+            AntigravityRateFetcher.RefreshIntervalSeconds = _cfg.RefreshIntervalSec;
+            int tickMs = Math.Max(15, _cfg.RefreshIntervalSec) * 1000;
+            if (_tick.Interval != tickMs) _tick.Interval = tickMs;
             _miRemaining.Checked = _cfg.ShowRemaining;
             _miShow.Checked = _cfg.ShowFloating;
 
@@ -2021,6 +2028,17 @@ namespace ClaudeUsageWidget
         private void SyncUsageDerivedLimits(UsageSnapshot snap)
         {
             if (snap == null) return;
+            if (!string.IsNullOrEmpty(snap.LastAntigravityModel))
+            {
+                LimitWindow ag5, ag7;
+                string agPool;
+                if (AntigravityRateFetcher.ResolveActivePool(_limits, snap.LastAntigravityModel, out ag5, out ag7, out agPool))
+                {
+                    _limits.AntigravityFiveHour = ag5;
+                    _limits.AntigravitySevenDay = ag7;
+                    _limits.ActiveAntigravityPool = agPool;
+                }
+            }
             if (!_limits.AntigravityFiveHour.Available && snap.AntigravityFiveHour != null && snap.AntigravityFiveHour.Available)
             {
                 _limits.AntigravityFiveHour = snap.AntigravityFiveHour;
@@ -2078,6 +2096,12 @@ namespace ClaudeUsageWidget
                         SyncUsageDerivedLimits(snap);
                         Refresh();
                         MaybeProbe(false);
+                        if (_cfg.ScanGemini && snap != null && snap.LastAntigravityTime > _lastAgActivity)
+                        {
+                            bool hadPrev = _lastAgActivity != DateTime.MinValue;
+                            _lastAgActivity = snap.LastAntigravityTime;
+                            if (hadPrev) MaybeFetchAntigravityRate(true);
+                        }
                         RunBudget();
                         CheckBurnRate();
                         CheckContextAlert();

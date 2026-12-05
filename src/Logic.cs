@@ -24,6 +24,7 @@ namespace ClaudeUsageWidget
         public static double WidgetScale = 1.0;
         public static bool ZenMode;
         public static long ContextWindowOverride;
+        public static int RefreshIntervalSec = 30;
     }
 
     internal static class ContextLimits

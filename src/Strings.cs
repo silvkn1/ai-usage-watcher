@@ -582,6 +582,7 @@ namespace ClaudeUsageWidget
             { "bar.tip.pace.even",     new[] { "Time elapsed: {0}% (white marker) · On pace", "Waktu lewat: {0}% (garis putih) · Sesuai laju" } },
             { "bar.tip.reset",         new[] { "Resets in {0} ({1})", "Reset dalam {0} ({1})" } },
             { "cards.page.tip",        new[] { "Click or scroll mouse wheel to switch page", "Klik atau gulir mouse untuk ganti halaman" } },
+            { "set.refresh.secs",      new[] { "Auto-refresh interval (seconds, 15-300)", "Interval refresh otomatis (detik, 15-300)" } },
         };
     }
 }

@@ -289,6 +289,8 @@ namespace ClaudeUsageWidget
         /// <summary>Path direktori kerja terakhir dan nama proyeknya.</summary>
         public string LastActiveCwd;
         public string LastActiveProject;
+        public string LastAntigravityModel;
+        public DateTime LastAntigravityTime = DateTime.MinValue;
         /// <summary>Jumlah token yang dipakai dalam 10 menit terakhir (burn rate).</summary>
         public long TokensLast10m;
         public SessionStatusSummary Sessions = new SessionStatusSummary();
@@ -423,6 +425,7 @@ namespace ClaudeUsageWidget
             _recentTokens.Clear(); _antigravityRecentTokens.Clear();
             _lastContextTokens = 0; _lastContextModel = null; _lastContextTime = DateTime.MinValue;
             _lastActiveCwd = null; _lastActiveProject = null; _skipped = 0; _ready = false;
+            _lastAgModel = null; _lastAgTime = DateTime.MinValue;
             CacheHitFiles = 0; DiskReadFiles = 0;
         }
 
@@ -447,6 +450,8 @@ namespace ClaudeUsageWidget
         private DateTime _lastContextTime = DateTime.MinValue;
         private string _lastActiveCwd;
         private string _lastActiveProject;
+        private string _lastAgModel;
+        private DateTime _lastAgTime = DateTime.MinValue;
         private DateTime _codexLimitTime = DateTime.MinValue;
         private LimitWindow _codex5h = new LimitWindow();
         private LimitWindow _codex7d = new LimitWindow();
@@ -1080,6 +1085,8 @@ namespace ClaudeUsageWidget
                 s.LastContextTime = _lastContextTime;
                 s.LastActiveCwd = _lastActiveCwd;
                 s.LastActiveProject = _lastActiveProject;
+                s.LastAntigravityModel = _lastAgModel;
+                s.LastAntigravityTime = _lastAgTime;
                 DateTime cut10 = DateTime.Now.AddMinutes(-10);
                 long t10 = 0;
                 for (int i = 0; i < _recentTokens.Count; i++)
@@ -1567,6 +1574,11 @@ namespace ClaudeUsageWidget
                 AddTo(pd, useProj, t);
             }
             if (local > _lastRecord) _lastRecord = local;
+            if (provider == "Antigravity" && !string.IsNullOrEmpty(model) && local >= _lastAgTime)
+            {
+                _lastAgTime = local;
+                _lastAgModel = model;
+            }
 
             RecordSessionCost(sessionKey, provider, proj, model, t, local);
 

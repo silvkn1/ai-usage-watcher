@@ -30,6 +30,8 @@ namespace ClaudeUsageWidget
         public LimitWindow CodexFiveHour = new LimitWindow();
         public LimitWindow CodexSevenDay = new LimitWindow();
         public Dictionary<string, LimitWindow> AntigravityPools = new Dictionary<string, LimitWindow>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, LimitWindow> AntigravityPools7d = new Dictionary<string, LimitWindow>(StringComparer.OrdinalIgnoreCase);
+        public string ActiveAntigravityPool;
         public DateTime CapturedAt = DateTime.MinValue;
         public bool FileFound;
         public string Source = "statusline";
@@ -96,6 +98,15 @@ namespace ClaudeUsageWidget
                         {
                             LimitWindow pw = Window(kv.Value as Dictionary<string, object>);
                             if (pw.Available) s.AntigravityPools[kv.Key] = pw;
+                        }
+                    }
+                    Dictionary<string, object> pools7d = J.Obj(o, "pools_7d");
+                    if (pools7d != null)
+                    {
+                        foreach (KeyValuePair<string, object> kv in pools7d)
+                        {
+                            LimitWindow pw7 = Window(kv.Value as Dictionary<string, object>);
+                            if (pw7.Available) s.AntigravityPools7d[kv.Key] = pw7;
                         }
                     }
                 }
@@ -536,17 +547,31 @@ namespace ClaudeUsageWidget
     /// <summary>Pengambil batas kuota resmi Antigravity dari Language Server Connect-RPC lokal (127.0.0.1).</summary>
     internal static class AntigravityRateFetcher
     {
+        public static int RefreshIntervalSeconds = 30;
         private static readonly HttpClient Http = HttpHelper.CreateClient(TimeSpan.FromSeconds(5), false, false);
         private static DateTime _lastFetch = DateTime.MinValue;
         private static DateTime _lastAttempt = DateTime.MinValue;
         private static int _busy;
 
+        internal static void SetTimestampsForTest(DateTime lastAttempt, DateTime lastFetch)
+        {
+            _lastAttempt = lastAttempt;
+            _lastFetch = lastFetch;
+        }
+
         public static bool ShouldRefresh(bool force)
         {
-            DateTime now = DateTime.Now;
-            if (force) return (now - _lastAttempt).TotalSeconds >= 5;
-            if ((now - _lastFetch).TotalMinutes < 1) return false;
-            return (now - _lastAttempt).TotalMinutes >= 3;
+            return ShouldRefreshAt(force, DateTime.Now);
+        }
+
+        internal static bool ShouldRefreshAt(bool force, DateTime now)
+        {
+            if (force) return _lastAttempt == DateTime.MinValue || (now - _lastAttempt).TotalSeconds >= 5;
+            if (_lastAttempt == DateTime.MinValue) return true;
+            int okSec = Math.Max(15, Math.Min(300, RefreshIntervalSeconds));
+            if (_lastFetch != DateTime.MinValue && _lastFetch >= _lastAttempt)
+                return (now - _lastFetch).TotalSeconds >= okSec;
+            return (now - _lastAttempt).TotalSeconds >= 180;
         }
 
         private sealed class DaemonCandidate
@@ -651,7 +676,9 @@ namespace ClaudeUsageWidget
                 {
                     if (await QueryCandidateAsync(candidates[i]).ConfigureAwait(false))
                     {
-                        _lastFetch = DateTime.Now;
+                        DateTime done = DateTime.Now;
+                        _lastFetch = done;
+                        _lastAttempt = done;
                         return true;
                     }
                 }
@@ -684,6 +711,7 @@ namespace ClaudeUsageWidget
                 double used5h = double.NaN, used7d = double.NaN;
                 DateTime reset5h = DateTime.MinValue, reset7d = DateTime.MinValue;
                 Dictionary<string, LimitWindow> pools = new Dictionary<string, LimitWindow>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, LimitWindow> pools7d = new Dictionary<string, LimitWindow>(StringComparer.OrdinalIgnoreCase);
 
                 Dictionary<string, object> targetGroup = null;
                 for (int i = 0; i < groups.Count; i++)
@@ -691,7 +719,8 @@ namespace ClaudeUsageWidget
                     Dictionary<string, object> g = groups[i] as Dictionary<string, object>;
                     if (g == null) continue;
                     string disp = J.Str(g, "displayName");
-                    double g5h = double.NaN; DateTime gR5 = DateTime.MinValue;
+                    double g5h = double.NaN, g7d = double.NaN;
+                    DateTime gR5 = DateTime.MinValue, gR7 = DateTime.MinValue;
                     IList gBuckets = J.Arr(g, "buckets");
                     if (gBuckets != null)
                     {
@@ -702,18 +731,32 @@ namespace ClaudeUsageWidget
                             string win = J.Str(b, "window") ?? "";
                             string bid = J.Str(b, "bucketId") ?? "";
                             double rem = J.Num(b, "remainingFraction");
-                            if ((win == "5h" || bid.IndexOf("5h", StringComparison.OrdinalIgnoreCase) >= 0) && !double.IsNaN(rem))
+                            DateTime dt;
+                            DateTime rDt = DateTime.MinValue;
+                            string rt = J.Str(b, "resetTime");
+                            if (!string.IsNullOrEmpty(rt) && DateTime.TryParse(rt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out dt))
+                                rDt = dt.ToLocalTime();
+
+                            if (win == "5h" || bid.IndexOf("5h", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
-                                g5h = Math.Max(0.0, Math.Min(100.0, (1.0 - rem) * 100.0));
-                                DateTime dt;
-                                string rt = J.Str(b, "resetTime");
-                                if (!string.IsNullOrEmpty(rt) && DateTime.TryParse(rt, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out dt))
-                                    gR5 = dt.ToLocalTime();
+                                if (!double.IsNaN(rem)) g5h = Math.Max(0.0, Math.Min(100.0, (1.0 - rem) * 100.0));
+                                if (rDt != DateTime.MinValue) gR5 = rDt;
+                            }
+                            else if (win == "weekly" || bid.IndexOf("weekly", StringComparison.OrdinalIgnoreCase) >= 0 || bid.IndexOf("7d", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                if (!double.IsNaN(rem)) g7d = Math.Max(0.0, Math.Min(100.0, (1.0 - rem) * 100.0));
+                                if (rDt != DateTime.MinValue) gR7 = rDt;
                             }
                         }
                     }
-                    if (!double.IsNaN(g5h) && !string.IsNullOrEmpty(disp))
-                        pools[ShortPoolName(disp)] = new LimitWindow { Available = true, UsedPercent = g5h, ResetsAt = gR5 };
+                    if (!string.IsNullOrEmpty(disp))
+                    {
+                        string poolKey = ShortPoolName(disp);
+                        if (!double.IsNaN(g5h))
+                            pools[poolKey] = new LimitWindow { Available = true, UsedPercent = g5h, ResetsAt = gR5 };
+                        if (!double.IsNaN(g7d))
+                            pools7d[poolKey] = new LimitWindow { Available = true, UsedPercent = g7d, ResetsAt = gR7 };
+                    }
 
                     if (targetGroup == null && disp != null && disp.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0)
                         targetGroup = g;
@@ -755,7 +798,7 @@ namespace ClaudeUsageWidget
 
                 if (double.IsNaN(used5h) && double.IsNaN(used7d)) return false;
 
-                SaveRateLimitsFile(used5h, reset5h, used7d, reset7d, pools);
+                SaveRateLimitsFile(used5h, reset5h, used7d, reset7d, pools, pools7d);
                 return true;
             }
             catch (Exception ex)
@@ -866,7 +909,95 @@ namespace ClaudeUsageWidget
             return modelOrLabel.Length > 14 ? modelOrLabel.Substring(0, 14) : modelOrLabel;
         }
 
-        private static void SaveRateLimitsFile(double used5h, DateTime reset5h, double used7d, DateTime reset7d, Dictionary<string, LimitWindow> pools = null)
+        internal static bool ResolveActivePool(RateLimitSnapshot rl, string activeModel, out LimitWindow w5, out LimitWindow w7, out string activePoolName)
+        {
+            w5 = rl != null ? rl.AntigravityFiveHour : null;
+            w7 = rl != null ? rl.AntigravitySevenDay : null;
+            activePoolName = null;
+            if (rl == null || rl.AntigravityPools == null || rl.AntigravityPools.Count == 0 || string.IsNullOrEmpty(activeModel))
+                return false;
+
+            string desired = ClassifyModelPool(activeModel);
+            string matchedKey = null;
+            LimitWindow matched5 = null;
+
+            foreach (KeyValuePair<string, LimitWindow> kv in rl.AntigravityPools)
+            {
+                if (kv.Value != null && kv.Value.Available && string.Equals(kv.Key, desired, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedKey = kv.Key;
+                    matched5 = kv.Value;
+                    break;
+                }
+            }
+            if (matched5 == null && (string.Equals(desired, "Pro", StringComparison.OrdinalIgnoreCase) || string.Equals(desired, "Gemini", StringComparison.OrdinalIgnoreCase)))
+            {
+                string alt = string.Equals(desired, "Pro", StringComparison.OrdinalIgnoreCase) ? "Gemini" : "Pro";
+                foreach (KeyValuePair<string, LimitWindow> kv in rl.AntigravityPools)
+                {
+                    if (kv.Value != null && kv.Value.Available && string.Equals(kv.Key, alt, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedKey = kv.Key;
+                        matched5 = kv.Value;
+                        break;
+                    }
+                }
+            }
+            if (matched5 == null)
+            {
+                foreach (KeyValuePair<string, LimitWindow> kv in rl.AntigravityPools)
+                {
+                    if (kv.Value != null && kv.Value.Available &&
+                        (kv.Key.IndexOf(desired, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         activeModel.IndexOf(kv.Key, StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        matchedKey = kv.Key;
+                        matched5 = kv.Value;
+                        break;
+                    }
+                }
+            }
+
+            if (matched5 == null) return false;
+            w5 = matched5;
+            activePoolName = matchedKey;
+            if (rl.AntigravityPools7d != null)
+            {
+                LimitWindow matched7;
+                if (rl.AntigravityPools7d.TryGetValue(matchedKey, out matched7) && matched7 != null && matched7.Available)
+                    w7 = matched7;
+            }
+            return true;
+        }
+
+        private static void AppendPoolJson(StringBuilder sb, string fieldName, Dictionary<string, LimitWindow> pools)
+        {
+            List<string> pLines = new List<string>();
+            foreach (KeyValuePair<string, LimitWindow> kv in pools)
+            {
+                if (kv.Value == null || !kv.Value.Available) continue;
+                if (kv.Value.ResetsAt != DateTime.MinValue)
+                {
+                    double rUnix = (kv.Value.ResetsAt.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                    pLines.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    {0}: {{ \"used_percentage\": {1:F2}, \"resets_at\": {2} }}",
+                        J.Ser.Serialize(kv.Key), kv.Value.UsedPercent, (long)rUnix));
+                }
+                else
+                {
+                    pLines.Add(string.Format(CultureInfo.InvariantCulture,
+                        "    {0}: {{ \"used_percentage\": {1:F2} }}",
+                        J.Ser.Serialize(kv.Key), kv.Value.UsedPercent));
+                }
+            }
+            if (pLines.Count == 0) return;
+            sb.AppendLine("  \"" + fieldName + "\": {");
+            sb.AppendLine(string.Join(",\n", pLines.ToArray()));
+            sb.Append("  }");
+        }
+
+        private static void SaveRateLimitsFile(double used5h, DateTime reset5h, double used7d, DateTime reset7d,
+            Dictionary<string, LimitWindow> pools = null, Dictionary<string, LimitWindow> pools7d = null)
         {
             double nowUnix = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
             StringBuilder sb = new StringBuilder();
@@ -910,30 +1041,22 @@ namespace ClaudeUsageWidget
             }
 
             sb.AppendLine(string.Join(",\n", rls.ToArray()));
-            if (pools != null && pools.Count > 0)
+            bool hasPools = pools != null && pools.Count > 0;
+            bool hasPools7d = pools7d != null && pools7d.Count > 0;
+            if (hasPools || hasPools7d)
             {
                 sb.AppendLine("  },");
-                sb.AppendLine("  \"pools\": {");
-                List<string> pLines = new List<string>();
-                foreach (KeyValuePair<string, LimitWindow> kv in pools)
+                if (hasPools)
                 {
-                    if (kv.Value == null || !kv.Value.Available) continue;
-                    if (kv.Value.ResetsAt != DateTime.MinValue)
-                    {
-                        double rUnix = (kv.Value.ResetsAt.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
-                        pLines.Add(string.Format(CultureInfo.InvariantCulture,
-                            "    {0}: {{ \"used_percentage\": {1:F2}, \"resets_at\": {2} }}",
-                            J.Ser.Serialize(kv.Key), kv.Value.UsedPercent, (long)rUnix));
-                    }
-                    else
-                    {
-                        pLines.Add(string.Format(CultureInfo.InvariantCulture,
-                            "    {0}: {{ \"used_percentage\": {1:F2} }}",
-                            J.Ser.Serialize(kv.Key), kv.Value.UsedPercent));
-                    }
+                    AppendPoolJson(sb, "pools", pools);
+                    if (hasPools7d) sb.AppendLine(",");
+                    else sb.AppendLine();
                 }
-                sb.AppendLine(string.Join(",\n", pLines.ToArray()));
-                sb.AppendLine("  }");
+                if (hasPools7d)
+                {
+                    AppendPoolJson(sb, "pools_7d", pools7d);
+                    sb.AppendLine();
+                }
             }
             else
             {

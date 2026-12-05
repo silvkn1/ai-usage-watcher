@@ -4268,6 +4268,137 @@ namespace Tests
                 L.Set(prevLang);
             }
         }
+
+        public static void Test_Antigravity_RefreshCadence_Config_And_ActivePool()
+        {
+            // 1. RefreshIntervalSec default, normalization, and profile round-trip
+            AppConfig cfg = new AppConfig();
+            Assert.Equal(30, cfg.RefreshIntervalSec, "Default RefreshIntervalSec must be 30");
+            cfg.RefreshIntervalSec = 5;
+            cfg.Normalize();
+            Assert.Equal(30, cfg.RefreshIntervalSec, "RefreshIntervalSec < 15 must reset to 30");
+            cfg.RefreshIntervalSec = 900;
+            cfg.Normalize();
+            Assert.Equal(30, cfg.RefreshIntervalSec, "RefreshIntervalSec > 300 must reset to 30");
+            cfg.RefreshIntervalSec = 45;
+            cfg.Normalize();
+            Assert.Equal(45, cfg.RefreshIntervalSec, "Valid RefreshIntervalSec 45 must be kept");
+            AppConfig imported = AppConfig.ImportProfileJson(cfg.ExportProfileJson(), new AppConfig());
+            Assert.Equal(45, imported.RefreshIntervalSec, "RefreshIntervalSec must survive profile Export/Import");
+
+            // 2. AntigravityRateFetcher.ShouldRefreshAt (30s after success, 180s backoff after failure, 5s force)
+            int prevFetchSec = AntigravityRateFetcher.RefreshIntervalSeconds;
+            try
+            {
+                DateTime t0 = new DateTime(2026, 12, 5, 18, 0, 0, DateTimeKind.Local);
+                AntigravityRateFetcher.RefreshIntervalSeconds = 30;
+                AntigravityRateFetcher.SetTimestampsForTest(t0, t0); // last fetch succeeded
+                Assert.False(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(20)), "Must wait until 30s after successful fetch");
+                Assert.True(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(30)), "Must refresh at 30s after successful fetch (not stuck at 180s)");
+                Assert.False(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(3)), "Force refresh must wait 5s cooldown");
+                Assert.True(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(5)), "Force refresh must allow >= 5s");
+
+                AntigravityRateFetcher.SetTimestampsForTest(t0, t0.AddSeconds(-10)); // last attempt failed
+                Assert.False(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(60)), "Failed fetch must back off 180s");
+                Assert.True(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(180)), "Failed fetch must retry after 180s");
+            }
+            finally
+            {
+                AntigravityRateFetcher.RefreshIntervalSeconds = prevFetchSec;
+                AntigravityRateFetcher.SetTimestampsForTest(DateTime.MinValue, DateTime.MinValue);
+            }
+
+            // 3. Per-pool 5h + 7d preservation & active pool resolution + UsageScanner tracking + FloatingForm title
+            string origAgPath = Paths.AntigravityRateLimitsFile;
+            string origAgJson = File.Exists(origAgPath) ? File.ReadAllText(origAgPath) : null;
+            string tmp = Path.Combine(Path.GetTempPath(), "cuw_ag_pool_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try
+            {
+                string multiGroupJson = "{" +
+                    "\"response\":{\"groups\":[" +
+                    "{\"displayName\":\"Gemini Pro\",\"buckets\":[{\"window\":\"5h\",\"remainingFraction\":0.80,\"resetTime\":\"2026-12-06T00:00:00Z\"},{\"window\":\"weekly\",\"remainingFraction\":0.90,\"resetTime\":\"2026-12-10T00:00:00Z\"}]}," +
+                    "{\"displayName\":\"Claude\",\"buckets\":[{\"window\":\"5h\",\"remainingFraction\":0.25,\"resetTime\":\"2026-12-06T00:00:00Z\"},{\"window\":\"weekly\",\"remainingFraction\":0.55,\"resetTime\":\"2026-12-10T00:00:00Z\"}]}" +
+                    "]}}";
+                Assert.True(AntigravityRateFetcher.ParseAndSaveQuotaSummary(multiGroupJson), "Multi-pool summary with 7d must parse");
+                RateLimitSnapshot rl = RateLimitReader.Read();
+                Assert.True(rl.AntigravityPools7d.ContainsKey("Claude"), "pools_7d must preserve per-pool Claude 7d");
+
+                LimitWindow w5, w7;
+                string poolName;
+                Assert.True(AntigravityRateFetcher.ResolveActivePool(rl, "claude-sonnet-4-6", out w5, out w7, out poolName), "Must resolve Claude pool");
+                Assert.Equal("Claude", poolName);
+                Assert.True(Math.Abs(w5.UsedPercent - 75.0) < 0.2, "Claude 5h pool used must be 75%");
+                Assert.True(Math.Abs(w7.UsedPercent - 45.0) < 0.2, "Claude 7d pool used must be 45%");
+
+                Assert.True(AntigravityRateFetcher.ResolveActivePool(rl, "gemini-3.8-pro", out w5, out w7, out poolName), "Must resolve Gemini pool");
+                Assert.Equal("Gemini", poolName);
+                Assert.True(Math.Abs(w5.UsedPercent - 20.0) < 0.2, "Gemini 5h pool used must be 20%");
+
+                // UsageScanner LastAntigravityModel tracking
+                string brain = Path.Combine(tmp, "brain", "sess1", ".system_generated", "logs");
+                Directory.CreateDirectory(brain);
+                string tsIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+                File.WriteAllText(Path.Combine(brain, "transcript.jsonl"),
+                    "{\"type\":\"PLANNER_RESPONSE\",\"model\":\"claude-opus-4-6\",\"created_at\":\"" + tsIso + "\",\"step_index\":1,\"input_tokens\":1000,\"output_tokens\":200,\"cache_read_tokens\":0}\n");
+
+                UsageScanner sc = new UsageScanner(Pricing.Load())
+                {
+                    CacheFilePath = Path.Combine(tmp, "cache.json"),
+                    ScanClaude = false,
+                    ScanGemini = true,
+                    ScanCodex = false,
+                    ScanGeminiCli = false,
+                    ScanOpenCode = false,
+                    Roots = delegate { return new List<string> { tmp }; }
+                };
+                sc.Scan();
+                UsageSnapshot uSnap = sc.Snapshot();
+                Assert.Equal("claude-opus-4-6", uSnap.LastAntigravityModel, "UsageScanner must track LastAntigravityModel");
+                Assert.True(uSnap.LastAntigravityTime != DateTime.MinValue, "UsageScanner must track LastAntigravityTime");
+
+                // FloatingForm displays "Antigravity · Claude" when multiple pools exist and active model is Claude
+                using (FloatingForm ff = new FloatingForm())
+                {
+                    ViewModel vm = new ViewModel
+                    {
+                        ScanClaude = false,
+                        ScanGemini = true,
+                        ScanCodex = false,
+                        ScanGeminiCli = false,
+                        ScanOpenCode = false,
+                        Usage = uSnap,
+                        Limits = rl
+                    };
+                    ff.SetData(vm);
+                    MethodInfo miRows = typeof(FloatingForm).GetMethod("BuildRows", BindingFlags.NonPublic | BindingFlags.Instance);
+                    System.Collections.IList rows = miRows.Invoke(ff, null) as System.Collections.IList;
+                    bool foundTitle = false;
+                    foreach (object row in rows)
+                    {
+                        FieldInfo fiLeftCol = row.GetType().GetField("LeftCol");
+                        object leftCol = fiLeftCol != null ? fiLeftCol.GetValue(row) : null;
+                        if (leftCol != null)
+                        {
+                            FieldInfo fiTitle = leftCol.GetType().GetField("Title");
+                            string title = fiTitle != null ? fiTitle.GetValue(leftCol) as string : null;
+                            if (title == "Antigravity · Claude") { foundTitle = true; break; }
+                        }
+                    }
+                    Assert.True(foundTitle, "FloatingForm must label Antigravity card with active pool 'Antigravity · Claude'");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, true); } catch { }
+                try
+                {
+                    if (origAgJson != null) AtomicFile.Write(origAgPath, origAgJson);
+                    else if (File.Exists(origAgPath)) File.Delete(origAgPath);
+                }
+                catch { }
+            }
+        }
     }
 
     public static class TestRunner

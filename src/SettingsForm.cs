@@ -34,7 +34,7 @@ namespace ClaudeUsageWidget
         private readonly CheckBox _showFloat = new CheckBox(), _compact = new CheckBox(), _click = new CheckBox(), _auto = new CheckBox();
         private readonly CheckBox _autoUpdate = new CheckBox();
         private readonly CheckBox _admin = new CheckBox(), _probe = new CheckBox();
-        private readonly NumericUpDown _probeMin = new NumericUpDown();
+        private readonly NumericUpDown _probeMin = new NumericUpDown(), _refreshSecs = new NumericUpDown();
         private readonly CheckBox _mirror = new CheckBox(), _dock = new CheckBox(), _onTop = new CheckBox(), _hideFs = new CheckBox();
         private readonly ComboBox _theme = new ComboBox(), _lang = new ComboBox();
         private readonly ComboBox _histDays = new ComboBox(), _edge = new ComboBox(), _monitor = new ComboBox(), _backdrop = new ComboBox();
@@ -446,6 +446,9 @@ namespace ClaudeUsageWidget
             AddCheck(t, _hotkeyOn, L.T("set.hotkey.enable"), _cfg.HotkeyEnabled);
             _hotkeyText.Width = 160; _hotkeyText.Text = _cfg.Hotkey ?? "Win+Alt+U";
             AddRow(t, L.T("set.hotkey.keys"), _hotkeyText);
+            _refreshSecs.Minimum = 15; _refreshSecs.Maximum = 300; _refreshSecs.Increment = 5; _refreshSecs.Width = 80;
+            _refreshSecs.Value = Math.Max(15, Math.Min(300, _cfg.RefreshIntervalSec > 0 ? _cfg.RefreshIntervalSec : 30));
+            AddRow(t, L.T("set.refresh.secs"), _refreshSecs);
         }
 
         private void BuildAlerts(TableLayoutPanel t)
@@ -1170,6 +1173,7 @@ namespace ClaudeUsageWidget
                 _cfg.AutoUpdateCheck = _autoUpdate.Checked;
                 _cfg.HotkeyEnabled = _hotkeyOn.Checked;
                 _cfg.Hotkey = _hotkeyText.Text.Trim();
+                _cfg.RefreshIntervalSec = (int)_refreshSecs.Value;
             }
 
             // Tab 0 (Display) - always built
@@ -1403,6 +1407,7 @@ namespace ClaudeUsageWidget
                 _autoUpdate.Checked = _cfg.AutoUpdateCheck;
                 _hotkeyOn.Checked = _cfg.HotkeyEnabled;
                 _hotkeyText.Text = _cfg.Hotkey ?? "Win+Alt+U";
+                _refreshSecs.Value = Math.Max(15, Math.Min(300, _cfg.RefreshIntervalSec > 0 ? _cfg.RefreshIntervalSec : 30));
             }
             if (_tabBuilt[2])
             {

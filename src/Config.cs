@@ -54,6 +54,7 @@ namespace ClaudeUsageWidget
         public bool ProbeEnabled { get; set; }
         public int ProbeMinMinutes { get; set; }
         public string ProbeModel { get; set; }
+        public int RefreshIntervalSec { get; set; }
         // Cermin rate_limits hasil probe ke file JSON lain (mis. file status mod Windhawk). Default mati.
         public bool MirrorEnabled { get; set; }
         public string MirrorFilePath { get; set; }
@@ -191,6 +192,7 @@ namespace ClaudeUsageWidget
             ScanCodex = true;
             AntigravityQuota5hTokens = 1000000;
             AntigravityQuota7dTokens = 10000000;
+            RefreshIntervalSec = 30;
             OllamaEnabled = true;
             OllamaPort = 11434;
             Backdrop = DwmBackdrop.IsWindows11 ? "acrylic" : "solid";
@@ -218,6 +220,7 @@ namespace ClaudeUsageWidget
         {
             if (OpacityPercent < 30 || OpacityPercent > 100) OpacityPercent = 90;
             if (ProbeMinMinutes < 5 || ProbeMinMinutes > 240) ProbeMinMinutes = 10;
+            if (RefreshIntervalSec < 15 || RefreshIntervalSec > 300) RefreshIntervalSec = 30;
             if (string.IsNullOrEmpty(ProbeModel)) ProbeModel = "claude-haiku-5-5";
             if (Theme != "light" && Theme != "system") Theme = "dark";
             if (!LangPacks.Exists(Language)) Language = "en";   // "en", "id", atau kode paket bahasa terpasang
@@ -278,7 +281,7 @@ namespace ClaudeUsageWidget
             "HistoryDays", "BudgetDaily", "BudgetMonthly", "ShowProjects",
             "DockEdge", "DockMonitor", "DockCenterY", "HasDockY", "DockCenterX", "HasDockX",
             "HookNotifyStop", "HookNotifyMinSeconds", "HookNotifyInput",
-            "ProbeEnabled", "ProbeMinMinutes", "ProbeModel",
+            "ProbeEnabled", "ProbeMinMinutes", "ProbeModel", "RefreshIntervalSec",
             "CurrencyCustomEnabled", "CurrencySymbol", "CurrencyRate", "CurrencyShowBoth",
             "AudioAlertsEnabled", "ContextAlertEnabled", "BurnRateAlertEnabled", "BurnRateThresholdTokens",
             "CacheDropAlertEnabled", "CacheDropMinPercent",

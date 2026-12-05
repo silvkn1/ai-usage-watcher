@@ -520,11 +520,20 @@ namespace ClaudeUsageWidget
 
             if (scanGemini)
             {
+                LimitWindow ag5, ag7;
+                string agPool;
+                if (!AntigravityRateFetcher.ResolveActivePool(rl, u.LastAntigravityModel, out ag5, out ag7, out agPool))
+                {
+                    ag5 = rl.AntigravityFiveHour;
+                    ag7 = rl.AntigravitySevenDay;
+                    agPool = rl.ActiveAntigravityPool;
+                }
                 CardCol agCol = new CardCol();
-                agCol.Title = "Antigravity";
+                agCol.Title = (!string.IsNullOrEmpty(agPool) && rl.AntigravityPools != null && rl.AntigravityPools.Count >= 2)
+                    ? ("Antigravity · " + agPool) : "Antigravity";
                 agCol.TitleColor = Palette.AntigravityColor;
-                agCol.Limit5 = rl.AntigravityFiveHour;
-                agCol.Limit7 = rl.AntigravitySevenDay;
+                agCol.Limit5 = ag5;
+                agCol.Limit7 = ag7;
                 agCol.CapturedAt = u.ScannedAt != DateTime.MinValue ? u.ScannedAt : DateTime.Now;
                 agCol.Stale = false;
                 agCol.Today = u.AntigravityToday;
@@ -650,7 +659,7 @@ namespace ClaudeUsageWidget
 
             // 3. Statusline / snapshot / sync info
             DateTime scanned = u.ScannedAt != DateTime.MinValue ? u.ScannedAt : DateTime.Now;
-            DateTime nextSync = scanned.AddMinutes(1);
+            DateTime nextSync = scanned.AddSeconds(Math.Max(15, Opts.RefreshIntervalSec));
             bool combinedSyncSnap = scanClaude && rl.FileFound && string.IsNullOrEmpty(vm.ProbeStatus);
             if (combinedSyncSnap)
             {
