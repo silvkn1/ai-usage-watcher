@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -450,6 +451,71 @@ namespace ClaudeUsageWidget
             }
         }
 
+        internal static bool TryReadSignerInfo(string exePath, out string subject, out string thumbprint, out bool chainValid)
+        {
+            subject = null;
+            thumbprint = null;
+            chainValid = false;
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
+            try
+            {
+                X509Certificate raw = X509Certificate.CreateFromSignedFile(exePath);
+                if (raw == null) return false;
+                using (X509Certificate2 cert = new X509Certificate2(raw))
+                {
+                    subject = cert.Subject ?? "";
+                    thumbprint = cert.Thumbprint ?? "";
+                    using (X509Chain chain = new X509Chain())
+                    {
+                        chain.ChainPolicy.RevocationMode = X509RevocationMode.Offline;
+                        chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
+                        chainValid = chain.Build(cert);
+                    }
+                    return !string.IsNullOrEmpty(subject) || !string.IsNullOrEmpty(thumbprint);
+                }
+            }
+            catch (CryptographicException) { return false; }
+            catch (Exception) { return false; }
+        }
+
+        internal static bool EvaluateSignerPolicy(
+            bool currentSigned, string currentSubject, string currentThumb,
+            bool candidateSigned, string candidateSubject, string candidateThumb, bool candidateChainValid,
+            out string error)
+        {
+            error = null;
+            if (!currentSigned) return true;
+            if (!candidateSigned)
+            {
+                error = "Update rejected: signed installation cannot be replaced by an unsigned executable.";
+                return false;
+            }
+            if (!candidateChainValid)
+            {
+                error = "Update rejected: candidate Authenticode certificate failed chain validation.";
+                return false;
+            }
+            bool sameThumb = !string.IsNullOrEmpty(currentThumb) &&
+                string.Equals(currentThumb, candidateThumb, StringComparison.OrdinalIgnoreCase);
+            bool sameSubject = !string.IsNullOrEmpty(currentSubject) &&
+                string.Equals(currentSubject, candidateSubject, StringComparison.OrdinalIgnoreCase);
+            if (!sameThumb && !sameSubject)
+            {
+                error = "Update rejected: candidate Authenticode signer does not match current publisher.";
+                return false;
+            }
+            return true;
+        }
+
+        internal static bool VerifyAuthenticodeCompatibility(string currentExePath, string candidateExePath, out string error)
+        {
+            string curSubj, curThumb, candSubj, candThumb;
+            bool curChain, candChain;
+            bool curSigned = TryReadSignerInfo(currentExePath, out curSubj, out curThumb, out curChain);
+            bool candSigned = TryReadSignerInfo(candidateExePath, out candSubj, out candThumb, out candChain);
+            return EvaluateSignerPolicy(curSigned, curSubj, curThumb, candSigned, candSubj, candThumb, candChain, out error);
+        }
+
         public static bool DownloadAndApplyUpdate(ReleaseInfo release, string targetExePath = null, Action<int, string> onProgress = null)
         {
             if (release == null || string.IsNullOrEmpty(release.AssetDownloadUrl))
@@ -547,6 +613,10 @@ namespace ClaudeUsageWidget
 
                     if (!IsValidExecutable(exeToInstall))
                         throw new InvalidDataException("Downloaded file is not a valid Windows executable.");
+
+                    string sigErr;
+                    if (!VerifyAuthenticodeCompatibility(target, exeToInstall, out sigErr))
+                        throw new InvalidDataException(sigErr);
 
                     if (onProgress != null) onProgress(95, "Applying update...");
 

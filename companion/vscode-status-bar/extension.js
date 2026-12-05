@@ -79,6 +79,7 @@ function updateStatusBar() {
     if (!fs.existsSync(filePath)) {
         statusBarItem.text = '$(dashboard) AI: No Data';
         statusBarItem.tooltip = 'AI Usage Watcher is not running or has not exported status yet.\nRun AI Usage Watcher to see live metrics.';
+        statusBarItem.backgroundColor = undefined;
         statusBarItem.show();
         return;
     }
@@ -88,6 +89,7 @@ function updateStatusBar() {
         if (!raw.trim()) {
             statusBarItem.text = '$(dashboard) AI: No Data';
             statusBarItem.tooltip = 'AI Usage Watcher status file is empty.';
+            statusBarItem.backgroundColor = undefined;
             statusBarItem.show();
             return;
         }
@@ -190,10 +192,27 @@ function updateStatusBar() {
         md.appendMarkdown('\n---\n*Click for Quick Actions menu*');
 
         const summary = parts.join(' | ') || 'AI Active';
+        const quotaValues = [
+            data.claude_5h_percent,
+            data.claude_7d_percent,
+            data.antigravity_5h_percent,
+            data.antigravity_7d_percent,
+            data.codex_5h_percent,
+            data.codex_7d_percent
+        ].filter((v) => typeof v === 'number' && !isNaN(v));
+        const maxQuotaPct = quotaValues.length > 0 ? Math.max(...quotaValues) : -1;
+        if (maxQuotaPct >= 95) {
+            statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
+        } else if (maxQuotaPct >= 80 || confSess > 0) {
+            statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+        } else {
+            statusBarItem.backgroundColor = undefined;
+        }
         statusBarItem.text = `$(dashboard) ${summary}${isStale ? ' (stale)' : ''}`;
         statusBarItem.tooltip = md;
         statusBarItem.show();
     } catch (err) {
+        statusBarItem.backgroundColor = undefined;
         statusBarItem.text = '$(dashboard) AI: Error';
         statusBarItem.tooltip = `Failed to read status: ${err.message}`;
         statusBarItem.show();

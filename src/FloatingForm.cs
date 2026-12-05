@@ -107,7 +107,9 @@ namespace ClaudeUsageWidget
         public event EventHandler PresetCycleRequested;
 
         internal int CardPage;
+        private int _cardTotalPages = 1;
         private readonly List<KeyValuePair<string, Rectangle>> _cardRects = new List<KeyValuePair<string, Rectangle>>();
+        private readonly List<KeyValuePair<Rectangle, string>> _limitBarTips = new List<KeyValuePair<Rectangle, string>>();
         private Rectangle _cardsSwitchRect = Rectangle.Empty;
         private Rectangle _ctxCopyRect = Rectangle.Empty;
         private Rectangle _ctxTermRect = Rectangle.Empty;
@@ -626,8 +628,8 @@ namespace ClaudeUsageWidget
                 bool threeCol = string.Equals(Opts.CardLayout, "3col", StringComparison.OrdinalIgnoreCase) && allCols.Count >= 3;
                 int perPage = threeCol ? 3 : 2;
                 int totalPages = (allCols.Count + perPage - 1) / perPage;
-                if (CardPage < 0) CardPage = 0;
-                if (CardPage >= totalPages) CardPage = CardPage % totalPages;
+                _cardTotalPages = totalPages;
+                CardPage = ((CardPage % totalPages) + totalPages) % totalPages;
                 int startIdx = CardPage * perPage;
                 for (int i = startIdx; i < allCols.Count && i < startIdx + perPage; i++)
                     visibleCards.Add(allCols[i]);
@@ -642,6 +644,7 @@ namespace ClaudeUsageWidget
             }
             else
             {
+                _cardTotalPages = 1;
                 rows.Add(new Row(Kind.Text, L.T("set.noproviders"), null));
             }
 
@@ -1366,8 +1369,8 @@ namespace ClaudeUsageWidget
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             cy += titleH + (int)(3 * s);
 
-            DrawMiniLimit(g, "5h", col.Limit5, col.CapturedAt, Pace.FiveHourSecs, col.Stale, col.TitleColor, cx, ref cy, cw, s);
-            DrawMiniLimit(g, "7d", col.Limit7, col.CapturedAt, Pace.SevenDaySecs, col.Stale, col.TitleColor, cx, ref cy, cw, s);
+            DrawMiniLimit(g, col.Title, "5h", col.Limit5, col.CapturedAt, Pace.FiveHourSecs, col.Stale, col.TitleColor, cx, ref cy, cw, s);
+            DrawMiniLimit(g, col.Title, "7d", col.Limit7, col.CapturedAt, Pace.SevenDaySecs, col.Stale, col.TitleColor, cx, ref cy, cw, s);
 
             if (col.Today != null)
             {
@@ -1414,8 +1417,30 @@ namespace ClaudeUsageWidget
             }
         }
 
-        private void DrawMiniLimit(Graphics g, string label, LimitWindow w, DateTime captured, double windowSecs, bool stale, Color accent, int cx, ref int cy, int cw, float s)
+        internal static string BuildLimitBarTooltip(string cardTitle, string label, LimitWindow w, double windowSecs, DateTime now)
         {
+            if (w == null || !w.Available || (w.ResetsAt != DateTime.MinValue && w.ResetsAt <= now)) return null;
+            int used = (int)Math.Round(Math.Max(0, Math.Min(100, w.UsedPercent)));
+            int rem = 100 - used;
+            List<string> lines = new List<string>();
+            lines.Add(L.T("bar.tip.header", string.IsNullOrEmpty(cardTitle) ? L.AppName : cardTitle, label ?? "", used, rem));
+            double e = Pace.ElapsedAt(w, now, windowSecs);
+            if (!double.IsNaN(e))
+            {
+                int elapsedPct = (int)Math.Round(Math.Max(0, Math.Min(100, e * 100.0)));
+                int delta = used - elapsedPct;
+                if (delta > 5) lines.Add(L.T("bar.tip.pace.fast", elapsedPct, delta));
+                else if (delta < -5) lines.Add(L.T("bar.tip.pace.slow", elapsedPct, -delta));
+                else lines.Add(L.T("bar.tip.pace.even", elapsedPct));
+            }
+            if (w.ResetsAt != DateTime.MinValue)
+                lines.Add(L.T("bar.tip.reset", Fmt.Until(w.ResetsAt), Fmt.Clock(w.ResetsAt)));
+            return string.Join("\n", lines.ToArray());
+        }
+
+        private void DrawMiniLimit(Graphics g, string cardTitle, string label, LimitWindow w, DateTime captured, double windowSecs, bool stale, Color accent, int cx, ref int cy, int cw, float s)
+        {
+            int startCy = cy;
             int lineH = (int)(14 * s);
             Rectangle tr = new Rectangle(cx, cy, cw, lineH);
             if (w == null || !w.Available)
@@ -1472,6 +1497,9 @@ namespace ClaudeUsageWidget
                 using (Pen mp = new Pen(Palette.Text, Math.Max(1.2f, 1.2f * s)))
                     g.DrawLine(mp, mx, by - 1, mx, by + bh + 1);
             }
+            string barTip = BuildLimitBarTooltip(cardTitle, label, w, windowSecs, DateTime.Now);
+            if (!string.IsNullOrEmpty(barTip))
+                _limitBarTips.Add(new KeyValuePair<Rectangle, string>(new Rectangle(cx, startCy, cw, Math.Max(lineH, (by + bh + 2) - startCy)), barTip));
             cy += bh + (int)(4 * s);
         }
 
@@ -1506,6 +1534,7 @@ namespace ClaudeUsageWidget
             int y = pad, x = pad, right = ClientSize.Width - pad;
             _sparkN = 0;   // diisi ulang saat baris grafik digambar
             _cardRects.Clear();
+            _limitBarTips.Clear();
             _cardsSwitchRect = Rectangle.Empty;
             _ctxCopyRect = Rectangle.Empty;
             _ctxTermRect = Rectangle.Empty;
@@ -1815,6 +1844,8 @@ namespace ClaudeUsageWidget
                 tip = L.T("hud.btn.zen.tip");
             else if (!_popup && !_titleCompactRect.IsEmpty && _titleCompactRect.Contains(loc))
                 tip = L.T("hud.btn.pill.tip");
+            else if (!_cardsSwitchRect.IsEmpty && _cardsSwitchRect.Contains(loc))
+                tip = L.T("cards.page.tip");
             else if (sess != null && (sess.RunningCount > 0 || sess.ConfirmCount > 0 || sess.DoneCount > 0) &&
                      ((ShowCompact && !_pillSessionRect.IsEmpty && _pillSessionRect.Contains(loc)) ||
                       (!ShowCompact && !_sessRowRect.IsEmpty && _sessRowRect.Contains(loc))))
@@ -1825,6 +1856,13 @@ namespace ClaudeUsageWidget
                 if (sess.DoneCount > 0) lines.Add(L.T("sess.done", sess.DoneCount, JoinMax(sess.DoneLabels, 3)));
                 if (sess.ConfirmCount > 0 || sess.DoneCount > 0) lines.Add(L.T("sess.clear.hint"));
                 tip = string.Join("\n", lines.ToArray());
+            }
+            else if (!ShowCompact && _limitBarTips.Count > 0)
+            {
+                for (int i = 0; i < _limitBarTips.Count; i++)
+                {
+                    if (_limitBarTips[i].Key.Contains(loc)) { tip = _limitBarTips[i].Value; break; }
+                }
             }
 
             if (!string.Equals(tip, _lastTipText, StringComparison.Ordinal))
@@ -1859,6 +1897,24 @@ namespace ClaudeUsageWidget
             if (!_ctxCopyRect.IsEmpty && _ctxCopyRect.Contains(loc)) return true;
             if (!_ctxTermRect.IsEmpty && _ctxTermRect.Contains(loc)) return true;
             return false;
+        }
+
+        internal void StepCardPage(int delta)
+        {
+            if (_cardTotalPages <= 1) return;
+            int next = ((CardPage + delta) % _cardTotalPages + _cardTotalPages) % _cardTotalPages;
+            if (next != CardPage)
+            {
+                CardPage = next;
+                Relayout();
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (ShowCompact || _cardTotalPages <= 1 || e.Delta == 0) return;
+            StepCardPage(e.Delta < 0 ? 1 : -1);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

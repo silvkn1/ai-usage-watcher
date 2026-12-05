@@ -4170,6 +4170,104 @@ namespace Tests
                 try { Directory.Delete(tmp, true); } catch { }
             }
         }
+
+        public static void Test_Improvements_BarTooltip_Paging_Signer_Companion_And_Scoop()
+        {
+            string prevLang = L.Lang;
+            try
+            {
+                // 1. FloatingForm.BuildLimitBarTooltip (EN + ID, fast/slow/even pace, unavailable/stale)
+                DateTime now = DateTime.Now;
+                LimitWindow fastWin = new LimitWindow { Available = true, UsedPercent = 80, ResetsAt = now.AddHours(3) }; // elapsed = 40%
+                LimitWindow slowWin = new LimitWindow { Available = true, UsedPercent = 20, ResetsAt = now.AddHours(2) }; // elapsed = 60%
+                LimitWindow evenWin = new LimitWindow { Available = true, UsedPercent = 52, ResetsAt = now.AddHours(2.5) }; // elapsed = 50%
+                LimitWindow unavail = new LimitWindow { Available = false, UsedPercent = 10 };
+                LimitWindow staleWin = new LimitWindow { Available = true, UsedPercent = 50, ResetsAt = now.AddMinutes(-5) };
+
+                L.Set("en");
+                string tipFast = FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", fastWin, Pace.FiveHourSecs, now);
+                Assert.NotNull(tipFast, "Fast pace tooltip must not be null");
+                Assert.True(tipFast.Contains("80% used") && tipFast.Contains("20% left"), "Tooltip must include used and remaining %");
+                Assert.True(tipFast.Contains("+40% faster than time"), "Fast pace tooltip must show +40% delta");
+
+                string tipSlow = FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", slowWin, Pace.FiveHourSecs, now);
+                Assert.True(tipSlow.Contains("-40% slower than time"), "Slow pace tooltip must show -40% delta");
+
+                string tipEven = FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", evenWin, Pace.FiveHourSecs, now);
+                Assert.True(tipEven.Contains("On pace"), "Even pace tooltip must show On pace");
+
+                L.Set("id");
+                string tipId = FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", fastWin, Pace.FiveHourSecs, now);
+                Assert.True(tipId.Contains("terpakai") && tipId.Contains("garis putih"), "Indonesian tooltip must localize correctly");
+                Assert.True(FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", unavail, Pace.FiveHourSecs, now) == null, "Unavailable bar returns null tooltip");
+                Assert.True(FloatingForm.BuildLimitBarTooltip("Claude Code", "5h", staleWin, Pace.FiveHourSecs, now) == null, "Stale bar returns null tooltip");
+
+                // 2. FloatingForm.StepCardPage wrap-around forward/backward + single-page no-op
+                using (FloatingForm ff = new FloatingForm())
+                {
+                    FieldInfo totalPagesField = typeof(FloatingForm).GetField("_cardTotalPages", BindingFlags.NonPublic | BindingFlags.Instance);
+                    Assert.NotNull(totalPagesField, "_cardTotalPages field must exist");
+                    totalPagesField.SetValue(ff, 1);
+                    ff.CardPage = 0;
+                    ff.StepCardPage(1);
+                    Assert.Equal(0, ff.CardPage, "Single page StepCardPage must be no-op");
+
+                    totalPagesField.SetValue(ff, 2);
+                    ff.CardPage = 0;
+                    ff.StepCardPage(1);
+                    Assert.Equal(1, ff.CardPage, "StepCardPage(1) from 0 -> 1");
+                    ff.StepCardPage(1);
+                    Assert.Equal(0, ff.CardPage, "StepCardPage(1) wraps 1 -> 0");
+                    ff.StepCardPage(-1);
+                    Assert.Equal(1, ff.CardPage, "StepCardPage(-1) wraps 0 -> 1");
+                }
+
+                // 3. AutoUpdater.EvaluateSignerPolicy
+                string err;
+                Assert.True(AutoUpdater.EvaluateSignerPolicy(false, null, null, false, null, null, false, out err),
+                    "Unsigned running binary allows unsigned upgrade");
+                Assert.True(AutoUpdater.EvaluateSignerPolicy(false, null, null, true, "CN=SignPath", "ABC", true, out err),
+                    "Unsigned running binary allows upgrade to signed release");
+                Assert.False(AutoUpdater.EvaluateSignerPolicy(true, "CN=SignPath", "ABC", false, null, null, false, out err),
+                    "Signed running binary must reject unsigned downgrade");
+                Assert.False(AutoUpdater.EvaluateSignerPolicy(true, "CN=SignPath", "ABC", true, "CN=SignPath", "ABC", false, out err),
+                    "Signed running binary must reject invalid cert chain");
+                Assert.False(AutoUpdater.EvaluateSignerPolicy(true, "CN=SignPath", "ABC", true, "CN=Other", "DEF", true, out err),
+                    "Signed running binary must reject mismatched signer");
+                Assert.True(AutoUpdater.EvaluateSignerPolicy(true, "CN=SignPath", "ABC", true, "CN=SignPath", "XYZ", true, out err),
+                    "Signed running binary accepts rotated cert with matching subject and valid chain");
+
+                // 4. VS Code companion native statusBarItem warning/error background + Scoop manifest check
+                string repoRoot = Environment.CurrentDirectory;
+                if (!File.Exists(Path.Combine(repoRoot, "companion", "vscode-status-bar", "extension.js")))
+                {
+                    string baseUp = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+                    if (File.Exists(Path.Combine(baseUp, "companion", "vscode-status-bar", "extension.js")))
+                        repoRoot = baseUp;
+                }
+                string extJsPath = Path.Combine(repoRoot, "companion", "vscode-status-bar", "extension.js");
+                if (File.Exists(extJsPath))
+                {
+                    string extJs = File.ReadAllText(extJsPath);
+                    Assert.True(extJs.Contains("statusBarItem.warningBackground"), "extension.js must use native warningBackground");
+                    Assert.True(extJs.Contains("statusBarItem.errorBackground"), "extension.js must use native errorBackground");
+                    Assert.True(extJs.Contains("statusBarItem.backgroundColor = undefined"), "extension.js must clear backgroundColor cleanly");
+                }
+                string scoopPath = Path.Combine(repoRoot, "packaging", "scoop", "ai-usage-watcher.json");
+                if (File.Exists(scoopPath))
+                {
+                    Dictionary<string, object> scoop = J.Parse(File.ReadAllText(scoopPath));
+                    Assert.NotNull(scoop, "Scoop manifest JSON must parse cleanly");
+                    Assert.Equal("1.2.4", J.Str(scoop, "version"));
+                    Assert.True((J.Str(scoop, "url") ?? "").Contains("AIUsageWatcher-1.2.4.0.zip"), "Scoop url must reference zip");
+                    Assert.Equal("dba3c5de7b9f0d03f3217053915ab63bd49288fb15809869935473d8105394f9", J.Str(scoop, "hash"));
+                }
+            }
+            finally
+            {
+                L.Set(prevLang);
+            }
+        }
     }
 
     public static class TestRunner

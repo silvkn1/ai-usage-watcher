@@ -576,6 +576,12 @@ namespace ClaudeUsageWidget
             { "proj.trends.target",    new[] { "Daily Target {0}", "Target Harian {0}" } },
             { "proj.trends.summary_n", new[] { "{0}-Day Totals: {1}", "Total {0} Hari: {1}" } },
             { "msg.wav.invalid",       new[] { "Invalid custom alert audio: file must exist, end with .wav, and be <= 5 MB.", "File audio alert kustom tidak valid: harus ada, berekstensi .wav, dan maksimal 5 MB." } },
+            { "bar.tip.header",        new[] { "{0} ({1}): {2}% used · {3}% left", "{0} ({1}): {2}% terpakai · {3}% sisa" } },
+            { "bar.tip.pace.fast",     new[] { "Time elapsed: {0}% (white marker) · +{1}% faster than time", "Waktu lewat: {0}% (garis putih) · +{1}% lebih cepat dari waktu" } },
+            { "bar.tip.pace.slow",     new[] { "Time elapsed: {0}% (white marker) · -{1}% slower than time", "Waktu lewat: {0}% (garis putih) · -{1}% lebih lambat dari waktu" } },
+            { "bar.tip.pace.even",     new[] { "Time elapsed: {0}% (white marker) · On pace", "Waktu lewat: {0}% (garis putih) · Sesuai laju" } },
+            { "bar.tip.reset",         new[] { "Resets in {0} ({1})", "Reset dalam {0} ({1})" } },
+            { "cards.page.tip",        new[] { "Click or scroll mouse wheel to switch page", "Klik atau gulir mouse untuk ganti halaman" } },
         };
     }
 }
