@@ -1,10 +1,10 @@
 {
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Lightweight native Windows HUD widget monitoring Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, Cline/Roo, GitHub Copilot & Ollama quotas, costs, and live sessions.",
   "homepage": "https://github.com/silvkn1/ai-usage-watcher",
   "license": "MIT",
-  "url": "https://github.com/silvkn1/ai-usage-watcher/releases/download/v1.2.4/AIUsageWatcher-1.2.4.0.zip",
-  "hash": "dba3c5de7b9f0d03f3217053915ab63bd49288fb15809869935473d8105394f9",
+  "url": "https://github.com/silvkn1/ai-usage-watcher/releases/download/v1.2.5/AIUsageWatcher-1.2.5.0.zip",
+  "hash": "105b87f91e866283610020f42b483a5439cda89751f6b6f258c5da0611e1077b",
   "bin": "AIUsageWatcher.exe",
   "shortcuts": [
     [
