@@ -518,6 +518,7 @@ namespace ClaudeUsageWidget
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         public static string MatchWindowTitleScore(string title, string hint)
         {
@@ -547,24 +548,54 @@ namespace ClaudeUsageWidget
                 string.Equals(p, "telegram", StringComparison.OrdinalIgnoreCase);
         }
 
+        private static bool IsNonTargetWindowClass(string className)
+        {
+            if (string.IsNullOrWhiteSpace(className)) return false;
+            string c = className.Trim();
+            return string.Equals(c, "CabinetWClass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "ExploreWClass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "Progman", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "MozillaWindowClass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool HasNonTargetAppTitle(string title)
         {
             return title.IndexOf("Microsoft Teams", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Google Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Microsoft Edge", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Mozilla Firefox", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                title.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0;
+                title.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("File Explorer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Windows Explorer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf(" - Brave", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf(" - Opera", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf(" - Vivaldi", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf(" - Discord", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf(" - Slack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Telegram", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider)
         {
-            return ScoreWindowMatch(title, hint, cwd, provider, null);
+            return ScoreWindowMatch(title, hint, cwd, provider, null, null);
         }
 
         internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider, string processName)
         {
+            return ScoreWindowMatch(title, hint, cwd, provider, processName, null);
+        }
+
+        internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider, string processName, string className)
+        {
             if (string.IsNullOrWhiteSpace(title)) return 0;
             if (IsNonTargetProcess(processName)) return 0;
+            if (IsNonTargetWindowClass(className)) return 0;
             if (HasNonTargetAppTitle(title)) return 0;
 
             bool isAgProvider = !string.IsNullOrEmpty(provider) &&
@@ -581,8 +612,25 @@ namespace ClaudeUsageWidget
                         ? 5 : 4;
                 }
                 if (!string.IsNullOrEmpty(processName)) return 0;
-                if (title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) < 0) return 0;
-                return 4;
+                if (title.IndexOf("Visual Studio Code", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf(" - Cursor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.IndexOf(" - Windsurf", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return 0;
+                bool hasClass = !string.IsNullOrEmpty(className);
+                bool isElectron = hasClass && string.Equals(className.Trim(), "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase);
+                if (title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    if (hasClass && !isElectron) return 0;
+                    return isElectron ? 5 : 4;
+                }
+                if (isElectron)
+                {
+                    string trimmed = title.Trim();
+                    if (string.Equals(trimmed, "Manager", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(trimmed, "Agent Manager", StringComparison.OrdinalIgnoreCase))
+                        return 4;
+                }
+                return 0;
             }
 
             bool matched = !string.IsNullOrWhiteSpace(hint) && title.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -629,7 +677,11 @@ namespace ClaudeUsageWidget
                 title.IndexOf("Cursor", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("Windsurf", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isTermWin = isTermProc ||
+            bool isTermClass = !string.IsNullOrEmpty(className) && (
+                string.Equals(className.Trim(), "CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(className.Trim(), "ConsoleWindowClass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(className.Trim(), "mintty", StringComparison.OrdinalIgnoreCase));
+            bool isTermWin = isTermProc || isTermClass ||
                 title.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("PowerShell", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 title.IndexOf("pwsh", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -681,7 +733,10 @@ namespace ClaudeUsageWidget
                     if (len <= 0 || len > 512) return true;
                     StringBuilder sb = new StringBuilder(len + 1);
                     if (GetWindowText(hWnd, sb, sb.Capacity) <= 0) return true;
-                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider, null);
+                    StringBuilder clsSb = new StringBuilder(128);
+                    int clsLen = GetClassName(hWnd, clsSb, clsSb.Capacity);
+                    string cls = clsLen > 0 ? clsSb.ToString() : null;
+                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider, null, cls);
                     if (sc > bestScore) { bestScore = sc; best = hWnd; }
                     return sc < 5;
                 }, IntPtr.Zero);

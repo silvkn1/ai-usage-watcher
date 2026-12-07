@@ -3152,6 +3152,15 @@ namespace Tests
             Assert.True(diag.Contains("zenMode=yes"), "Diag features must include zenMode");
             Assert.True(diag.Contains("ctxOverride=500000"), "Diag features must include ctxOverride");
 
+            bool fsSup = false;
+            Assert.True(TrayApp.ShouldHideForFullscreen(true, true, ref fsSup), "Fullscreen must hide widget when not suppressed");
+            fsSup = true;
+            Assert.False(TrayApp.ShouldHideForFullscreen(true, true, ref fsSup), "Manual show must suppress fullscreen hide");
+            Assert.True(fsSup, "Suppressed flag must stay true while fullscreen remains active");
+            Assert.False(TrayApp.ShouldHideForFullscreen(true, false, ref fsSup), "Leaving fullscreen must unhide widget");
+            Assert.False(fsSup, "Leaving fullscreen must clear suppression");
+            Assert.True(TrayApp.ShouldHideForFullscreen(true, true, ref fsSup), "Next fullscreen session must hide widget again");
+
             bool hadCfg = File.Exists(Paths.ConfigFile);
             byte[] prevCfgBytes = hadCfg ? File.ReadAllBytes(Paths.ConfigFile) : null;
             try
@@ -4327,6 +4336,14 @@ namespace Tests
                 AntigravityRateFetcher.SetTimestampsForTest(t0, t0.AddSeconds(-10)); // last attempt failed
                 Assert.False(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(60)), "Failed fetch must back off 180s");
                 Assert.True(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(180)), "Failed fetch must retry after 180s");
+
+                DateTime nowUtc = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+                Assert.True(AntigravityRateFetcher.ShouldIncludeHubFile(0, nowUtc.AddHours(-36), nowUtc),
+                    "Newest hub_*.json must always be included even when older than 12h");
+                Assert.False(AntigravityRateFetcher.ShouldIncludeHubFile(1, nowUtc.AddHours(-36), nowUtc),
+                    "Secondary hub_*.json older than 12h must be skipped");
+                Assert.True(AntigravityRateFetcher.ShouldIncludeHubFile(1, nowUtc.AddHours(-2), nowUtc),
+                    "Secondary hub_*.json within 12h must be included");
             }
             finally
             {
@@ -4443,6 +4460,28 @@ namespace Tests
                 "Non-target Teams title must score 0 for any provider even with processName=null");
             Assert.True(ProcessHelper.ScoreWindowMatch("myproj - Windows Terminal", "", @"d:\dev\myproj\.worktrees\feat-1", "Claude", "WindowsTerminal") >= 3,
                 "Worktree grandparent matching must continue to work for .worktrees");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("antigravity", "Antigravity", agCwd, "Antigravity", null, "CabinetWClass"),
+                "File Explorer folder named antigravity must score 0 via CabinetWClass");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("antigravity - File Explorer", "Antigravity", agCwd, "Antigravity", null, null),
+                "File Explorer title must score 0 even without className");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("antigravity", "antigravity", agCwd, "Claude", null, "CabinetWClass"),
+                "File Explorer folder must score 0 for any provider");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("antigravity", "Antigravity", agCwd, "Antigravity", null, "Notepad"),
+                "Non-Electron window class mentioning Antigravity must score 0");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("antigravity - Visual Studio Code", "Antigravity", agCwd, "Antigravity", null, "Chrome_WidgetWin_1"),
+                "Other Electron IDE editing antigravity folder must score 0 for Antigravity provider");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Antigravity - Brave", "Antigravity", agCwd, "Antigravity", null, "Chrome_WidgetWin_1"),
+                "Browser tab mentioning Antigravity must score 0");
+            Assert.Equal(5, ProcessHelper.ScoreWindowMatch("widget-claude - Antigravity", "Antigravity", agCwd, "Antigravity", null, "Chrome_WidgetWin_1"),
+                "Electron Antigravity window with title must score 5");
+            Assert.Equal(4, ProcessHelper.ScoreWindowMatch("Manager", "Antigravity", agCwd, "Antigravity", null, "Chrome_WidgetWin_1"),
+                "Antigravity Manager window with Chrome_WidgetWin_1 must score 4");
+            Assert.Equal(4, ProcessHelper.ScoreWindowMatch("Agent Manager", "Antigravity", agCwd, "Antigravity", null, "Chrome_WidgetWin_1"),
+                "Antigravity Agent Manager window with Chrome_WidgetWin_1 must score 4");
+            Assert.Equal(3, ProcessHelper.ScoreWindowMatch("widget-claude", "widget-claude", @"d:\dev\widget-claude", "Claude", null, "CASCADIA_HOSTING_WINDOW_CLASS"),
+                "Windows Terminal with custom tab title must score 3 via CASCADIA_HOSTING_WINDOW_CLASS");
+            Assert.Equal(3, ProcessHelper.ScoreWindowMatch("widget-claude", "widget-claude", @"d:\dev\widget-claude", "Claude", null, "ConsoleWindowClass"),
+                "Conhost terminal with custom title must score 3 via ConsoleWindowClass");
         }
 
         public static void Test_ContextMenuDismiss_OutsideClickLogic()

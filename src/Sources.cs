@@ -614,6 +614,11 @@ namespace ClaudeUsageWidget
             }
         }
 
+        internal static bool ShouldIncludeHubFile(int alreadyTaken, DateTime lastWriteUtc, DateTime nowUtc)
+        {
+            return alreadyTaken == 0 || lastWriteUtc >= nowUtc.AddHours(-12);
+        }
+
         public static async Task<bool> FetchAndSaveAsync(int portOverride = 0)
         {
             if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return false;
@@ -639,13 +644,13 @@ namespace ClaudeUsageWidget
                                 {
                                     return File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a));
                                 });
-                                DateTime cutoffUtc = DateTime.UtcNow.AddHours(-12);
+                                DateTime nowUtc = DateTime.UtcNow;
                                 int taken = 0;
                                 for (int i = 0; i < files.Length && taken < 2; i++)
                                 {
                                     try
                                     {
-                                        if (File.GetLastWriteTimeUtc(files[i]) < cutoffUtc) continue;
+                                        if (!ShouldIncludeHubFile(taken, File.GetLastWriteTimeUtc(files[i]), nowUtc)) continue;
                                         string json = Paths.ReadAllTextShared(files[i]);
                                         Dictionary<string, object> o = J.Parse(json);
                                         if (o != null)

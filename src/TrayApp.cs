@@ -147,6 +147,11 @@ namespace ClaudeUsageWidget
             _float.CardDoubleClicked += delegate(object s, string prov) { OpenProviderCard(prov); };
             _float.DoneSessionsClicked += delegate { AcknowledgeDoneSessions(); };
             _float.SessionMenuRequested += delegate(object s, MouseEventArgs me) { ShowSessionJumpMenu(_float, me.Location); };
+            _float.MouseDown += delegate
+            {
+                if (_sessionJumpMenu != null && !_sessionJumpMenu.IsDisposed && _sessionJumpMenu.Visible)
+                    _sessionJumpMenu.Close(ToolStripDropDownCloseReason.AppClicked);
+            };
             _float.CopyCompactRequested += delegate { CopyCompactCommand(); };
             _float.OpenActiveTerminalRequested += delegate { OpenProjectTerminal(); };
             _float.SettingsRequested += delegate { OpenSettings(); };
@@ -289,6 +294,11 @@ namespace ClaudeUsageWidget
                 _popup.Dismissed += delegate { _popupHiddenAt = DateTime.Now; };
                 _popup.DoneSessionsClicked += delegate { AcknowledgeDoneSessions(); };
                 _popup.SessionMenuRequested += delegate(object s, MouseEventArgs me) { ShowSessionJumpMenu(_popup, me.Location); };
+                _popup.MouseDown += delegate
+                {
+                    if (_sessionJumpMenu != null && !_sessionJumpMenu.IsDisposed && _sessionJumpMenu.Visible)
+                        _sessionJumpMenu.Close(ToolStripDropDownCloseReason.AppClicked);
+                };
                 _popup.CopyCompactRequested += delegate { CopyCompactCommand(); };
                 _popup.OpenActiveTerminalRequested += delegate { OpenProjectTerminal(); };
                 _popup.CardDoubleClicked += delegate(object s, string prov) { OpenProviderCard(prov); };
@@ -1228,11 +1238,22 @@ namespace ClaudeUsageWidget
         }
 
         /// <summary>Pilihan user (ShowFloating) terpisah dari sembunyi otomatis saat layar penuh.
-        /// Bila user memilih tampil saat aplikasi layar penuh aktif, jendela itu dikecualikan sampai fokus berpindah.</summary>
+        /// Bila user memilih tampil saat aplikasi layar penuh aktif, sembunyi otomatis ditahan sampai layar penuh berakhir.</summary>
         private void ToggleFloating()
         {
+            if (_cfg.ShowFloating && _hiddenByFs)
+            {
+                _hiddenByFs = false;
+                _fsSuppressed = true;
+                ApplyVisibility();
+                return;
+            }
             _cfg.ShowFloating = !_cfg.ShowFloating;
-            if (_cfg.ShowFloating && _hiddenByFs) _hiddenByFs = false;
+            if (_cfg.ShowFloating && _hiddenByFs)
+            {
+                _hiddenByFs = false;
+                _fsSuppressed = true;
+            }
             _miShow.Checked = _cfg.ShowFloating;
             _cfg.Save();
             ApplyVisibility();
@@ -1265,18 +1286,32 @@ namespace ClaudeUsageWidget
         private void ApplyTopMost(bool reassert)
         {
             bool want = _cfg.AlwaysOnTop || _cfg.DockTop;   // mode tepi atas butuh topmost agar hover bisa dicapai
-            if (_float.TopMost != want) _float.TopMost = want;
+            if (_float.TopMost != want)
+                _float.TopMost = want;
+            else if (want && reassert && _float.Visible)
+            {
+                _float.TopMost = false;
+                _float.TopMost = true;
+            }
         }
 
         // ---------------- deteksi layar penuh D3D/presentasi via API resmi Shell ----------------
         [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
 
         private bool _hiddenByFs;
+        private bool _fsSuppressed;
+
+        internal static bool ShouldHideForFullscreen(bool hideOnFullscreen, bool isFullscreen, ref bool suppressed)
+        {
+            if (!hideOnFullscreen || !isFullscreen) { suppressed = false; return false; }
+            return !suppressed;
+        }
 
         private void CheckForeground()
         {
             if (!_cfg.HideOnFullscreen)
             {
+                _fsSuppressed = false;
                 if (_hiddenByFs) { _hiddenByFs = false; ApplyVisibility(); }
                 return;
             }
@@ -1287,7 +1322,8 @@ namespace ClaudeUsageWidget
                 fs = SHQueryUserNotificationState(out state) == 0 && (state == 3 || state == 4);
             }
             catch (Exception ex) { Log.Write("fullscreen", ex); }
-            if (fs != _hiddenByFs) { _hiddenByFs = fs; ApplyVisibility(); }
+            bool wantHidden = ShouldHideForFullscreen(_cfg.HideOnFullscreen, fs, ref _fsSuppressed);
+            if (wantHidden != _hiddenByFs) { _hiddenByFs = wantHidden; ApplyVisibility(); }
         }
 
         private void SetCompact(bool on)
@@ -2049,7 +2085,7 @@ namespace ClaudeUsageWidget
                         {
                             bool hadPrev = _lastAgActivity != DateTime.MinValue;
                             _lastAgActivity = snap.LastAntigravityTime;
-                            if (hadPrev) MaybeFetchAntigravityRate(false);
+                            if (hadPrev) MaybeFetchAntigravityRate(true);
                         }
                         RunBudget();
                         CheckBurnRate();
