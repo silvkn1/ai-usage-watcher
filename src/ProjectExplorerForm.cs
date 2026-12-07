@@ -857,8 +857,14 @@ namespace ClaudeUsageWidget
                     SessionCostRecord sr = _sessionList.SelectedItems[0].Tag as SessionCostRecord;
                     string p = SelectedSessionPath();
                     string hint = sr != null && !string.IsNullOrEmpty(sr.Project) ? sr.Project : (sr != null ? sr.Provider : null);
-                    if (!ProcessHelper.FocusWindow(hint, p, sr != null ? sr.Provider : null) && p != null)
-                        ProcessHelper.OpenTerminal(p);
+                    string prov = sr != null ? sr.Provider : null;
+                    if (!ProcessHelper.FocusWindow(hint, p, prov))
+                    {
+                        if (string.Equals(prov, "Antigravity", StringComparison.OrdinalIgnoreCase))
+                            ProcessHelper.OpenAntigravity();
+                        else if (p != null)
+                            ProcessHelper.OpenTerminal(p);
+                    }
                 }
                 catch (Exception ex) { Log.Write("proj.sess.focus", ex); }
             });

@@ -415,8 +415,12 @@ namespace ClaudeUsageWidget
         private void FocusOrOpenSession(string hint, string cwd, string provider)
         {
             if (ProcessHelper.FocusWindow(hint, cwd, provider)) return;
-            if (!string.Equals(provider, "Antigravity", StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrEmpty(cwd) && Directory.Exists(cwd))
+            if (string.Equals(provider, "Antigravity", StringComparison.OrdinalIgnoreCase))
+            {
+                ProcessHelper.OpenAntigravity();
+                return;
+            }
+            if (!string.IsNullOrEmpty(cwd) && Directory.Exists(cwd))
                 ProcessHelper.OpenTerminal(cwd);
         }
 

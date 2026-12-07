@@ -4482,6 +4482,11 @@ namespace Tests
                 "Windows Terminal with custom tab title must score 3 via CASCADIA_HOSTING_WINDOW_CLASS");
             Assert.Equal(3, ProcessHelper.ScoreWindowMatch("widget-claude", "widget-claude", @"d:\dev\widget-claude", "Claude", null, "ConsoleWindowClass"),
                 "Conhost terminal with custom title must score 3 via ConsoleWindowClass");
+            string agExe = ProcessHelper.FindExecutableOnPath("Antigravity.exe");
+            Assert.True(agExe == null || (agExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(agExe)),
+                "FindExecutableOnPath(\"Antigravity.exe\") must return null or an existing .exe path");
+            Assert.True(typeof(ProcessHelper).GetMethod("OpenAntigravity", BindingFlags.Public | BindingFlags.Static) != null,
+                "ProcessHelper.OpenAntigravity fallback must exist");
         }
 
         public static void Test_ContextMenuDismiss_OutsideClickLogic()

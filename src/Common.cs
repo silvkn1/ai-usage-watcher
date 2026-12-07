@@ -437,7 +437,9 @@ namespace ClaudeUsageWidget
                     localApps,
                     Path.Combine(progFiles, @"Microsoft VS Code\bin"),
                     Path.Combine(localProg, @"Microsoft VS Code\bin"),
-                    Path.Combine(localProg, @"cursor\resources\app\bin")
+                    Path.Combine(localProg, @"cursor\resources\app\bin"),
+                    Path.Combine(localProg, "antigravity"),
+                    Path.Combine(progFiles, "Antigravity")
                 };
                 foreach (string d in extraDirs)
                 {
@@ -507,6 +509,20 @@ namespace ClaudeUsageWidget
             psi.CreateNoWindow = isCmd;
             using (System.Diagnostics.Process.Start(psi)) { }
             return true;
+        }
+
+        public static bool OpenAntigravity()
+        {
+            string exe = FindExecutableOnPath("Antigravity.exe");
+            if (string.IsNullOrEmpty(exe)) return false;
+            try
+            {
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(exe);
+                psi.UseShellExecute = false;
+                using (System.Diagnostics.Process.Start(psi)) { }
+                return true;
+            }
+            catch (Exception ex) { Log.Write("open.antigravity", ex); return false; }
         }
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
