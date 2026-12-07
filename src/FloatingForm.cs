@@ -646,7 +646,7 @@ namespace ClaudeUsageWidget
             }
 
             // 1. Header
-            rows.Add(new Row(Kind.Title, L.AppName, L.T("lastchat", Fmt.Clock(u.LastRecord))));
+            rows.Add(new Row(Kind.Title, L.AppName + " v" + AutoUpdater.CurrentVersionStr, L.T("lastchat", Fmt.Clock(u.LastRecord))));
 
             // 2. Multi-Column Cards (2-col with optional pager, or 3-col grid)
             List<CardCol> visibleCards = new List<CardCol>();
