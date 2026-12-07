@@ -4,7 +4,7 @@
   "homepage": "https://github.com/silvkn1/ai-usage-watcher",
   "license": "MIT",
   "url": "https://github.com/silvkn1/ai-usage-watcher/releases/download/v1.2.6/AIUsageWatcher-1.2.6.0.zip",
-  "hash": "105b87f91e866283610020f42b483a5439cda89751f6b6f258c5da0611e1077b",
+  "hash": "dad317b445e1bd8baa4020865d1177fe1c373f4d63b1a5dd5b40e26ab3e64e5f",
   "bin": "AIUsageWatcher.exe",
   "shortcuts": [
     [

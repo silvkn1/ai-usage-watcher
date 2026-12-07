@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
 PackageIdentifier: silvkn1.AIUsageWatcher
-PackageVersion: 1.2.5
+PackageVersion: 1.2.6
 PackageLocale: en-US
 Publisher: silvkn1
 PublisherUrl: https://github.com/silvkn1
@@ -23,6 +23,6 @@ Tags:
   - ollama
   - usage-monitor
   - widget
-ReleaseNotesUrl: https://github.com/silvkn1/ai-usage-watcher/releases/tag/v1.2.5
+ReleaseNotesUrl: https://github.com/silvkn1/ai-usage-watcher/releases/tag/v1.2.6
 ManifestType: defaultLocale
 ManifestVersion: 1.12.0
