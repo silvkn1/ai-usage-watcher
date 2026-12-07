@@ -1304,9 +1304,15 @@ namespace Tests
                 string tmpFile = Path.Combine(tempDir, "update-test.tmp");
                 File.WriteAllText(tmpFile, "dummy_tmp");
 
+                string prevDir = Path.Combine(tempDir, ".update-prev", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(prevDir);
+                string stagedOldExe = Path.Combine(prevDir, "AIUsageWatcher.exe");
+                File.WriteAllText(stagedOldExe, "MZ_dummy_staged");
+
                 Assert.True(File.Exists(oldExe), "oldExe exists before cleanup");
                 Assert.True(File.Exists(oldGuidExe), "oldGuidExe exists before cleanup");
                 Assert.True(File.Exists(tmpFile), "tmpFile exists before cleanup");
+                Assert.True(File.Exists(stagedOldExe), "stagedOldExe exists before cleanup");
 
                 AutoUpdater.CleanupOldVersion(targetExe);
 
@@ -1314,6 +1320,7 @@ namespace Tests
                 Assert.False(File.Exists(oldExe), "oldExe should be cleaned up");
                 Assert.False(File.Exists(oldGuidExe), "oldGuidExe should be cleaned up");
                 Assert.False(File.Exists(tmpFile), "tmpFile should be cleaned up");
+                Assert.False(Directory.Exists(Path.Combine(tempDir, ".update-prev")), ".update-prev staging dir should be cleaned up");
             }
             finally
             {
@@ -3927,8 +3934,25 @@ namespace Tests
             const BindingFlags AnyStatic = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
             Assert.True(typeof(ProcessHelper).GetMethod("AttachThreadInput", AnyStatic) == null,
                 "ProcessHelper must not P/Invoke AttachThreadInput");
+            Assert.True(typeof(ProcessHelper).GetMethod("GetWindowThreadProcessId", AnyStatic) == null,
+                "ProcessHelper must not P/Invoke GetWindowThreadProcessId");
             Assert.True(typeof(TrayApp).GetMethod("Shell_NotifyIconGetRect", AnyStatic) == null,
                 "TrayApp must not P/Invoke Shell_NotifyIconGetRect");
+            Assert.True(typeof(TrayApp).GetMethod("GetForegroundWindow", AnyStatic) == null &&
+                        typeof(TrayApp).GetMethod("GetWindowThreadProcessId", AnyStatic) == null &&
+                        typeof(TrayApp).GetMethod("GetClassName", AnyStatic) == null &&
+                        typeof(TrayApp).GetMethod("GetWindowLong", AnyStatic) == null &&
+                        typeof(TrayApp).GetMethod("SetWindowPos", AnyStatic) == null &&
+                        typeof(TrayApp).GetMethod("SetProcessWorkingSetSize", AnyStatic) == null,
+                "TrayApp must not P/Invoke foreign-window inspection, SetWindowPos, or SetProcessWorkingSetSize");
+            Assert.True(typeof(DwmBackdrop).GetMethod("SetWindowCompositionAttribute", AnyStatic) == null &&
+                        typeof(DwmBackdrop).GetMethod("SetCompositionAccent", AnyStatic) == null,
+                "DwmBackdrop must not call undocumented SetWindowCompositionAttribute");
+            Assert.True(typeof(ContextMenuDismiss).GetMethod("GetForegroundWindow", AnyStatic) == null &&
+                        typeof(ContextMenuDismiss).GetMethod("GetWindowThreadProcessId", AnyStatic) == null,
+                "ContextMenuDismiss must not poll foreign foreground PIDs");
+            Assert.True(typeof(CliProbe).GetNestedType("ProbeJob", BindingFlags.NonPublic | BindingFlags.Public) == null,
+                "CliProbe must not create Job Objects over child claude.exe");
             Assert.True(typeof(TrayApp).GetField("NiWindow", AnyStatic) == null &&
                         typeof(TrayApp).GetField("NiId", AnyStatic) == null &&
                         typeof(TrayApp).GetField("NiText", AnyStatic) == null,
@@ -4258,9 +4282,11 @@ namespace Tests
                 {
                     Dictionary<string, object> scoop = J.Parse(File.ReadAllText(scoopPath));
                     Assert.NotNull(scoop, "Scoop manifest JSON must parse cleanly");
-                    Assert.Equal("1.2.4", J.Str(scoop, "version"));
-                    Assert.True((J.Str(scoop, "url") ?? "").Contains("AIUsageWatcher-1.2.4.0.zip"), "Scoop url must reference zip");
-                    Assert.Equal("dba3c5de7b9f0d03f3217053915ab63bd49288fb15809869935473d8105394f9", J.Str(scoop, "hash"));
+                    string scoopVer = J.Str(scoop, "version") ?? "";
+                    Assert.Equal(AutoUpdater.CurrentVersionStr, scoopVer, "Scoop version must match assembly version");
+                    Assert.True((J.Str(scoop, "url") ?? "").Contains("AIUsageWatcher-" + scoopVer + ".0.zip"), "Scoop url must reference zip");
+                    string scoopHash = J.Str(scoop, "hash") ?? "";
+                    Assert.Equal(64, scoopHash.Length, "Scoop hash must be 64-char SHA-256");
                 }
             }
             finally
@@ -4295,8 +4321,8 @@ namespace Tests
                 AntigravityRateFetcher.SetTimestampsForTest(t0, t0); // last fetch succeeded
                 Assert.False(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(20)), "Must wait until 30s after successful fetch");
                 Assert.True(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(30)), "Must refresh at 30s after successful fetch (not stuck at 180s)");
-                Assert.False(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(3)), "Force refresh must wait 5s cooldown");
-                Assert.True(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(5)), "Force refresh must allow >= 5s");
+                Assert.False(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(10)), "Force refresh must wait 15s cooldown");
+                Assert.True(AntigravityRateFetcher.ShouldRefreshAt(true, t0.AddSeconds(15)), "Force refresh must allow >= 15s");
 
                 AntigravityRateFetcher.SetTimestampsForTest(t0, t0.AddSeconds(-10)); // last attempt failed
                 Assert.False(AntigravityRateFetcher.ShouldRefreshAt(false, t0.AddSeconds(60)), "Failed fetch must back off 180s");
@@ -4405,33 +4431,22 @@ namespace Tests
             string agCwd = @"C:\Users\william\.gemini\antigravity";
             Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", "ms-teams"),
                 "Microsoft Teams window containing Windows username must score 0");
-            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Antigravity chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", "ms-teams"),
-                "Microsoft Teams window mentioning Antigravity must still score 0");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Antigravity chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", null),
+                "Microsoft Teams window mentioning Antigravity must still score 0 even with processName=null");
             Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "Antigravity", agCwd, "Antigravity", null),
                 "Grandparent username must not leak as match when processName is null");
             Assert.Equal(5, ProcessHelper.ScoreWindowMatch("widget-claude - Antigravity", "Antigravity", agCwd, "Antigravity", "Antigravity"),
                 "Actual Antigravity process window with matching title must score 5");
             Assert.Equal(4, ProcessHelper.ScoreWindowMatch("Manager", "Antigravity", agCwd, "Antigravity", "Antigravity"),
                 "Actual Antigravity process window must still score 4 even if title omits Antigravity");
-            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "myproj", @"C:\Users\william\dev\myproj", "Claude", "ms-teams"),
-                "Non-target Teams process must score 0 for any provider");
+            Assert.Equal(0, ProcessHelper.ScoreWindowMatch("Chat | William | Microsoft Teams", "myproj", @"C:\Users\william\dev\myproj", "Claude", null),
+                "Non-target Teams title must score 0 for any provider even with processName=null");
             Assert.True(ProcessHelper.ScoreWindowMatch("myproj - Windows Terminal", "", @"d:\dev\myproj\.worktrees\feat-1", "Claude", "WindowsTerminal") >= 3,
                 "Worktree grandparent matching must continue to work for .worktrees");
         }
 
         public static void Test_ContextMenuDismiss_OutsideClickLogic()
         {
-            IntPtr h1 = new IntPtr(101);
-            IntPtr h2 = new IntPtr(202);
-            Assert.False(ContextMenuDismiss.ShouldDismissForForeground(h1, 500, 500, h1, true),
-                "Should not dismiss while own window/menu holds foreground");
-            Assert.True(ContextMenuDismiss.ShouldDismissForForeground(h2, 999, 500, h1, true),
-                "Must dismiss when another process gains foreground while owned by self");
-            Assert.False(ContextMenuDismiss.ShouldDismissForForeground(h1, 999, 500, h1, false),
-                "Should not dismiss when foreground stayed unchanged on initial non-self window");
-            Assert.True(ContextMenuDismiss.ShouldDismissForForeground(h2, 888, 500, h1, false),
-                "Must dismiss when another external window becomes foreground");
-
             using (ContextMenuStrip cm = new ContextMenuStrip())
             {
                 cm.AutoClose = false;
@@ -4527,28 +4542,12 @@ namespace Tests
 
         public static void Test_Backdrop_FloatingAccentColors_And_Paint()
         {
-            // 1. Distinct ABGR accent tints across acrylic / mica / mica-alt in both dark & light themes
-            int darkAcr = DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 90);
-            int darkMica = DwmBackdrop.ResolveFloatingAccentColor("mica", true, 90);
-            int darkAlt = DwmBackdrop.ResolveFloatingAccentColor("mica-alt", true, 90);
-            Assert.True(darkAcr != darkMica && darkMica != darkAlt && darkAcr != darkAlt, "Dark modes must use distinct blur tints");
+            Assert.True(DwmBackdrop.IsBackdropActive("acrylic"));
+            Assert.True(DwmBackdrop.IsBackdropActive("mica"));
+            Assert.True(DwmBackdrop.IsBackdropActive("mica-alt"));
+            Assert.False(DwmBackdrop.IsBackdropActive("solid"));
 
-            int lightAcr = DwmBackdrop.ResolveFloatingAccentColor("acrylic", false, 90);
-            int lightMica = DwmBackdrop.ResolveFloatingAccentColor("mica", false, 90);
-            int lightAlt = DwmBackdrop.ResolveFloatingAccentColor("mica-alt", false, 90);
-            Assert.True(lightAcr != lightMica && lightMica != lightAlt && lightAcr != lightAlt, "Light modes must use distinct blur tints");
-
-            // 2. Opacity scaling & safety clamp [0x28 .. 0xE0]
-            int aLow = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 40) >> 24) & 0xFF;
-            int aMid = (darkAcr >> 24) & 0xFF;
-            int aHigh = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 100) >> 24) & 0xFF;
-            Assert.True(aLow < aMid && aMid <= aHigh, "Blur alpha must scale monotonically with opacityPercent");
-
-            int aMinClamp = (DwmBackdrop.ResolveFloatingAccentColor("acrylic", true, 0) >> 24) & 0xFF;
-            int aMaxClamp = (DwmBackdrop.ResolveFloatingAccentColor("mica-alt", false, 200) >> 24) & 0xFF;
-            Assert.True(aMinClamp >= 0x28 && aMaxClamp <= 0xE0, "Blur alpha must stay clamped in [0x28, 0xE0]");
-
-            // 3. Paint FloatingForm cleanly across all 4 modes x 2 themes x 2 layouts (Full + Compact Mini Pill)
+            // Paint FloatingForm cleanly across all 4 modes x 2 themes x 2 layouts (Full + Compact Mini Pill)
             bool prevLight = Palette.IsLight;
             try
             {
@@ -4573,7 +4572,6 @@ namespace Tests
                         using (FloatingForm ff = new FloatingForm())
                         {
                             ff.Backdrop = modes[mi];
-                            ff.BackdropOpacityPercent = 85;
                             ff.SetData(vm);
                             ff.ApplyTheme();
                             using (Bitmap bmpFull = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))

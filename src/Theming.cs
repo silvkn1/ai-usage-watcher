@@ -123,31 +123,11 @@ namespace ClaudeUsageWidget
         [StructLayout(LayoutKind.Sequential)]
         public struct MARGINS { public int cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight; }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct AccentPolicy
-        {
-            public int AccentState;
-            public int AccentFlags;
-            public int GradientColor;
-            public int AnimationId;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WindowCompositionAttributeData
-        {
-            public int Attribute;
-            public IntPtr Data;
-            public int SizeOfData;
-        }
-
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
-
-        [DllImport("user32.dll")]
-        private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
         public const int DWMWA_MICA_EFFECT = 1029;
         public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
@@ -172,92 +152,25 @@ namespace ClaudeUsageWidget
             return !string.IsNullOrEmpty(type) && type != "solid" && type != "none";
         }
 
-        private static void SetCompositionAccent(IntPtr hwnd, int accentState, int gradientColor)
-        {
-            AccentPolicy policy = new AccentPolicy
-            {
-                AccentState = accentState,
-                AccentFlags = accentState == 0 ? 0 : 2,
-                GradientColor = gradientColor,
-                AnimationId = 0
-            };
-            int size = Marshal.SizeOf(policy);
-            IntPtr pPolicy = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(policy, pPolicy, false);
-                WindowCompositionAttributeData data = new WindowCompositionAttributeData
-                {
-                    Attribute = 19, // WCA_ACCENT_POLICY
-                    Data = pPolicy,
-                    SizeOfData = size
-                };
-                SetWindowCompositionAttribute(hwnd, ref data);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(pPolicy);
-            }
-        }
-
-        public static int ResolveFloatingAccentColor(string type, bool isDark, int opacityPercent)
-        {
-            if (opacityPercent < 30) opacityPercent = 30;
-            if (opacityPercent > 100) opacityPercent = 100;
-
-            int baseAlpha, r, g, b;
-            if (type == "mica")
-            {
-                baseAlpha = isDark ? 0xA6 : 0xB2;
-                r = isDark ? 32 : 238;
-                g = isDark ? 33 : 241;
-                b = isDark ? 39 : 246;
-            }
-            else if (type == "mica-alt")
-            {
-                baseAlpha = isDark ? 0xBC : 0xC4;
-                r = isDark ? 18 : 226;
-                g = isDark ? 20 : 232;
-                b = isDark ? 26 : 240;
-            }
-            else
-            {
-                baseAlpha = isDark ? 0x88 : 0x96;
-                r = isDark ? 24 : 244;
-                g = isDark ? 24 : 246;
-                b = isDark ? 30 : 250;
-            }
-
-            int a = Math.Max(0x28, Math.Min(0xE0, (int)Math.Round(baseAlpha * (opacityPercent / 100.0))));
-            return unchecked((a << 24) | (b << 16) | (g << 8) | r);
-        }
-
         public static void Apply(IntPtr hwnd, string type, bool isDark)
-        {
-            Apply(hwnd, type, isDark, 90);
-        }
-
-        public static void Apply(IntPtr hwnd, string type, bool isDark, int opacityPercent)
         {
             if (hwnd == IntPtr.Zero) return;
             try
             {
                 DarkUi.TitleBar(hwnd, isDark);
                 bool win11_22h2 = IsWindows11 && Environment.OSVersion.Version.Build >= 22621;
-                if (win11_22h2)
-                {
-                    int none = BACKDROP_NONE;
-                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, 4);
-                }
-                else if (IsWindows11)
-                {
-                    int micaOff = 0;
-                    DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaOff, 4);
-                }
-
                 if (!IsBackdropActive(type))
                 {
-                    SetCompositionAccent(hwnd, 0, 0);
+                    if (win11_22h2)
+                    {
+                        int none = BACKDROP_NONE;
+                        DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, 4);
+                    }
+                    else if (IsWindows11)
+                    {
+                        int micaOff = 0;
+                        DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaOff, 4);
+                    }
                     MARGINS zero = new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 0 };
                     DwmExtendFrameIntoClientArea(hwnd, ref zero);
                     return;
@@ -265,7 +178,19 @@ namespace ClaudeUsageWidget
 
                 MARGINS margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
                 DwmExtendFrameIntoClientArea(hwnd, ref margins);
-                SetCompositionAccent(hwnd, 4, ResolveFloatingAccentColor(type, isDark, opacityPercent)); // ACCENT_ENABLE_ACRYLICBLURBEHIND
+
+                if (win11_22h2)
+                {
+                    int bType = BACKDROP_ACRYLIC;
+                    if (type == "mica") bType = BACKDROP_MICA;
+                    else if (type == "mica-alt") bType = BACKDROP_MICA_ALT;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref bType, 4);
+                }
+                else if (IsWindows11 && (type == "mica" || type == "mica-alt"))
+                {
+                    int micaVal = 1;
+                    DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, ref micaVal, 4);
+                }
             }
             catch (Exception ex)
             {
@@ -421,63 +346,20 @@ namespace ClaudeUsageWidget
     internal static class ContextMenuDismiss
     {
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        internal static bool ShouldDismissForForeground(IntPtr fg, uint fgPid, uint selfPid, IntPtr initialFg, bool fgOwnedBySelf)
-        {
-            if (fgOwnedBySelf) return fgPid != selfPid;
-            return fg != IntPtr.Zero && fg != initialFg && fgPid != selfPid;
-        }
 
         public static void EnableOutsideClickDismiss(ContextMenuStrip menu)
         {
             if (menu == null) return;
             menu.AutoClose = true;
-            Timer watchTimer = new Timer();
-            watchTimer.Interval = 100;
-            IntPtr initialFg = IntPtr.Zero;
-            bool fgOwnedBySelf = false;
-            uint selfPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-
             menu.Opened += delegate
             {
                 try
                 {
+                    // KB135788: hanya fokus ke menu milik proses sendiri agar Windows menutup menu otomatis saat klik di luar.
                     if (!menu.IsDisposed && menu.IsHandleCreated)
                         SetForegroundWindow(menu.Handle);
                 }
                 catch { }
-                IntPtr fg = GetForegroundWindow();
-                uint fgPid = 0;
-                if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
-                initialFg = fg;
-                fgOwnedBySelf = (fg != IntPtr.Zero && fgPid == selfPid);
-                watchTimer.Start();
-            };
-
-            watchTimer.Tick += delegate
-            {
-                if (menu.IsDisposed || !menu.Visible)
-                {
-                    watchTimer.Stop();
-                    return;
-                }
-                IntPtr fg = GetForegroundWindow();
-                uint fgPid = 0;
-                if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
-                if (ShouldDismissForForeground(fg, fgPid, selfPid, initialFg, fgOwnedBySelf))
-                {
-                    watchTimer.Stop();
-                    try { menu.Close(ToolStripDropDownCloseReason.AppFocusChange); } catch { }
-                }
-            };
-
-            menu.Closed += delegate { watchTimer.Stop(); };
-            menu.Disposed += delegate
-            {
-                watchTimer.Stop();
-                watchTimer.Dispose();
             };
         }
     }

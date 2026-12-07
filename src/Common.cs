@@ -518,7 +518,6 @@ namespace ClaudeUsageWidget
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         public static string MatchWindowTitleScore(string title, string hint)
         {
@@ -548,6 +547,15 @@ namespace ClaudeUsageWidget
                 string.Equals(p, "telegram", StringComparison.OrdinalIgnoreCase);
         }
 
+        private static bool HasNonTargetAppTitle(string title)
+        {
+            return title.IndexOf("Microsoft Teams", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Google Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Microsoft Edge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Mozilla Firefox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         internal static int ScoreWindowMatch(string title, string hint, string cwd, string provider)
         {
             return ScoreWindowMatch(title, hint, cwd, provider, null);
@@ -557,6 +565,7 @@ namespace ClaudeUsageWidget
         {
             if (string.IsNullOrWhiteSpace(title)) return 0;
             if (IsNonTargetProcess(processName)) return 0;
+            if (HasNonTargetAppTitle(title)) return 0;
 
             bool isAgProvider = !string.IsNullOrEmpty(provider) &&
                 provider.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -573,12 +582,6 @@ namespace ClaudeUsageWidget
                 }
                 if (!string.IsNullOrEmpty(processName)) return 0;
                 if (title.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) < 0) return 0;
-                if (title.IndexOf("Microsoft Teams", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    title.IndexOf("Google Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    title.IndexOf("Microsoft Edge", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    title.IndexOf("Mozilla Firefox", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    title.IndexOf("Outlook", StringComparison.OrdinalIgnoreCase) >= 0)
-                    return 0;
                 return 4;
             }
 
@@ -649,46 +652,36 @@ namespace ClaudeUsageWidget
             return FocusWindow(hint, null, null);
         }
 
+        private static bool IsOwnWindowHandle(IntPtr hWnd)
+        {
+            try
+            {
+                foreach (System.Windows.Forms.Form f in System.Windows.Forms.Application.OpenForms)
+                {
+                    if (f != null && !f.IsDisposed && f.IsHandleCreated && f.Handle == hWnd)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static bool FocusWindow(string hint, string cwd, string provider)
         {
             if (string.IsNullOrWhiteSpace(hint) && string.IsNullOrWhiteSpace(cwd)) return false;
             try
             {
-                uint selfPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-                Dictionary<uint, string> pidNames = new Dictionary<uint, string>();
-                try
-                {
-                    System.Diagnostics.Process[] procs = System.Diagnostics.Process.GetProcesses();
-                    for (int i = 0; i < procs.Length; i++)
-                    {
-                        try
-                        {
-                            pidNames[(uint)procs[i].Id] = procs[i].ProcessName;
-                        }
-                        catch { }
-                        finally
-                        {
-                            try { procs[i].Dispose(); } catch { }
-                        }
-                    }
-                }
-                catch { }
-
                 IntPtr best = IntPtr.Zero;
                 int bestScore = 0;
                 EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
                 {
                     if (!IsWindowVisible(hWnd)) return true;
-                    uint pid;
-                    GetWindowThreadProcessId(hWnd, out pid);
-                    if (pid == selfPid) return true;
+                    if (IsOwnWindowHandle(hWnd)) return true;
                     int len = GetWindowTextLength(hWnd);
                     if (len <= 0 || len > 512) return true;
                     StringBuilder sb = new StringBuilder(len + 1);
                     if (GetWindowText(hWnd, sb, sb.Capacity) <= 0) return true;
-                    string procName = null;
-                    pidNames.TryGetValue(pid, out procName);
-                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider, procName);
+                    int sc = ScoreWindowMatch(sb.ToString(), hint, cwd, provider, null);
                     if (sc > bestScore) { bestScore = sc; best = hWnd; }
                     return sc < 5;
                 }, IntPtr.Zero);

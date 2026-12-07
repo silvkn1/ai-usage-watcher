@@ -620,25 +620,10 @@ namespace ClaudeUsageWidget
 
                     if (onProgress != null) onProgress(95, "Applying update...");
 
-                    string targetBackup = target + ".old";
-                    if (File.Exists(targetBackup))
-                    {
-                        try { File.Delete(targetBackup); }
-                        catch
-                        {
-                            try
-                            {
-                                string uniqueAside = target + ".old-" + Guid.NewGuid().ToString("N");
-                                File.Move(targetBackup, uniqueAside);
-                            }
-                            catch { }
-                        }
-                    }
-
-                    if (File.Exists(targetBackup))
-                    {
-                        targetBackup = target + ".old-" + Guid.NewGuid().ToString("N");
-                    }
+                    string prevRoot = Path.Combine(targetDir, ".update-prev");
+                    string prevRunDir = Path.Combine(prevRoot, Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(prevRunDir);
+                    string targetBackup = Path.Combine(prevRunDir, Path.GetFileName(target));
 
                     File.Move(target, targetBackup);
                     try
@@ -673,7 +658,7 @@ namespace ClaudeUsageWidget
                 psi.FileName = target;
                 psi.Arguments = "--wait-update";
                 psi.WorkingDirectory = targetDir;
-                psi.UseShellExecute = true;
+                psi.UseShellExecute = false;
                 using (Process started = Process.Start(psi)) { }
 
                 return true;
@@ -802,6 +787,19 @@ namespace ClaudeUsageWidget
                 foreach (string f in tmpFiles)
                 {
                     try { File.Delete(f); } catch { }
+                }
+
+                string prevRoot = Path.Combine(dir, ".update-prev");
+                if (Directory.Exists(prevRoot))
+                {
+                    try { Directory.Delete(prevRoot, true); }
+                    catch
+                    {
+                        foreach (string f in Directory.GetFiles(prevRoot, "*", SearchOption.AllDirectories))
+                        {
+                            try { File.Delete(f); } catch { }
+                        }
+                    }
                 }
             }
             catch (Exception ex)

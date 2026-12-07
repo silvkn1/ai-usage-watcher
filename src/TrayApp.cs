@@ -17,7 +17,6 @@ namespace ClaudeUsageWidget
     internal class TrayApp : ApplicationContext
     {
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
-        [DllImport("kernel32.dll")] private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
 
         private readonly AppConfig _cfg;
         private Pricing _pricing;
@@ -287,7 +286,6 @@ namespace ClaudeUsageWidget
             {
                 _popup = new FloatingForm(true);
                 _popup.Backdrop = _cfg.Backdrop;
-                _popup.BackdropOpacityPercent = _cfg.OpacityPercent;
                 _popup.Dismissed += delegate { _popupHiddenAt = DateTime.Now; };
                 _popup.DoneSessionsClicked += delegate { AcknowledgeDoneSessions(); };
                 _popup.SessionMenuRequested += delegate(object s, MouseEventArgs me) { ShowSessionJumpMenu(_popup, me.Location); };
@@ -1234,7 +1232,7 @@ namespace ClaudeUsageWidget
         private void ToggleFloating()
         {
             _cfg.ShowFloating = !_cfg.ShowFloating;
-            if (_cfg.ShowFloating && _hiddenByFs) { _fsIgnoreHwnd = _lastFg; _hiddenByFs = false; }
+            if (_cfg.ShowFloating && _hiddenByFs) _hiddenByFs = false;
             _miShow.Checked = _cfg.ShowFloating;
             _cfg.Save();
             ApplyVisibility();
@@ -1268,79 +1266,28 @@ namespace ClaudeUsageWidget
         {
             bool want = _cfg.AlwaysOnTop || _cfg.DockTop;   // mode tepi atas butuh topmost agar hover bisa dicapai
             if (_float.TopMost != want) _float.TopMost = want;
-            if (want && reassert && _float.Visible)
-                SetWindowPos(_float.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
 
-        // ---------------- layar penuh & z-order (poll 1 detik) ----------------
-        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int max);
-        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
-        [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr h);
-        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
-        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr h, int idx);
-        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        // ---------------- deteksi layar penuh D3D/presentasi via API resmi Shell ----------------
         [DllImport("shell32.dll")] private static extern int SHQueryUserNotificationState(out int state);
 
-        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
-        [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
-
-        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
-        private const int GWL_STYLE = -16, WS_CAPTION = 0x00C00000;
-
-        private IntPtr _lastFg = IntPtr.Zero, _fsIgnoreHwnd = IntPtr.Zero;
         private bool _hiddenByFs;
 
         private void CheckForeground()
         {
-            IntPtr fg = GetForegroundWindow();
-            bool fgChanged = fg != _lastFg;
-            _lastFg = fg;
-            if (fgChanged && fg != _fsIgnoreHwnd) _fsIgnoreHwnd = IntPtr.Zero;
-
+            if (!_cfg.HideOnFullscreen)
+            {
+                if (_hiddenByFs) { _hiddenByFs = false; ApplyVisibility(); }
+                return;
+            }
             bool fs = false;
-            try { fs = _cfg.HideOnFullscreen && fg != _fsIgnoreHwnd && IsFullscreenOnWidgetMonitor(fg); }
+            try
+            {
+                int state;
+                fs = SHQueryUserNotificationState(out state) == 0 && (state == 3 || state == 4);
+            }
             catch (Exception ex) { Log.Write("fullscreen", ex); }
             if (fs != _hiddenByFs) { _hiddenByFs = fs; ApplyVisibility(); }
-
-            // Tegaskan ulang topmost hanya saat jendela aktif berganti (bukan timer tetap, agar tidak berebut
-            // dengan jendela topmost lain), dan tidak saat menu terbuka atau widget sedang diseret.
-            if (fgChanged && !_menu.Visible && Control.MouseButtons == MouseButtons.None) ApplyTopMost(true);
-        }
-
-        private bool IsFullscreenOnWidgetMonitor(IntPtr fg)
-        {
-            if (fg == IntPtr.Zero || !IsWindowVisible(fg)) return false;
-            uint pid;
-            GetWindowThreadProcessId(fg, out pid);
-            if (pid == (uint)Process.GetCurrentProcess().Id) return false;          // jendela widget sendiri
-
-            System.Text.StringBuilder cls = new System.Text.StringBuilder(256);
-            GetClassName(fg, cls, cls.Capacity);
-            string c = cls.ToString();
-            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;   // desktop/taskbar
-
-            const uint MONITOR_DEFAULTTONEAREST = 2;
-            IntPtr mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-            if (mon != MonitorFromWindow(_float.Handle, MONITOR_DEFAULTTONEAREST)) return false;   // layar penuh di monitor lain
-
-            int state;
-            if (SHQueryUserNotificationState(out state) == 0 && (state == 3 || state == 4)) return true;   // D3D layar penuh / presentasi
-
-            MONITORINFO mi = new MONITORINFO();
-            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
-            if (!GetMonitorInfo(mon, ref mi)) return false;
-            RECT r;
-            if (!GetWindowRect(fg, out r)) return false;
-            bool covers = r.Left <= mi.rcMonitor.Left && r.Top <= mi.rcMonitor.Top && r.Right >= mi.rcMonitor.Right && r.Bottom >= mi.rcMonitor.Bottom;
-            if (!covers) return false;
-            if (IsZoomed(fg)) return false;                                          // jendela maximize biasa (mis. taskbar auto-hide)
-            if ((GetWindowLong(fg, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return false;   // masih punya title bar
-            return true;
         }
 
         private void SetCompact(bool on)
@@ -1401,12 +1348,9 @@ namespace ClaudeUsageWidget
         /// Opacity 100%. Saat klik-tembus (yang butuh WS_EX_LAYERED) aktif, batasi ke 99%.</summary>
         private void ApplyOpacity()
         {
-            _float.BackdropOpacityPercent = _cfg.OpacityPercent;
-            bool useGlassOpacity = DwmBackdrop.IsBackdropActive(_cfg.Backdrop) && !_cfg.ClickThrough;
-            double o = useGlassOpacity ? 1.0 : (_cfg.OpacityPercent / 100.0);
+            double o = _cfg.OpacityPercent / 100.0;
             if (_cfg.ClickThrough && o > 0.99) o = 0.99;
             _float.Opacity = o;
-            if (useGlassOpacity && _float.IsHandleCreated) _float.ApplyBackdrop();
         }
 
         private void SetClickThrough(bool on)
@@ -1414,7 +1358,6 @@ namespace ClaudeUsageWidget
             _cfg.ClickThrough = on;
             ApplyOpacity();
             _float.ClickThrough = on;
-            if (!on && DwmBackdrop.IsBackdropActive(_cfg.Backdrop) && _float.IsHandleCreated) _float.ApplyBackdrop();
             _miClickThrough.Checked = on;
             _cfg.Save();
             SyncAltHoverTimer();
@@ -2106,7 +2049,7 @@ namespace ClaudeUsageWidget
                         {
                             bool hadPrev = _lastAgActivity != DateTime.MinValue;
                             _lastAgActivity = snap.LastAntigravityTime;
-                            if (hadPrev) MaybeFetchAntigravityRate(true);
+                            if (hadPrev) MaybeFetchAntigravityRate(false);
                         }
                         RunBudget();
                         CheckBurnRate();
@@ -2117,13 +2060,11 @@ namespace ClaudeUsageWidget
                     });
                 } while (_scanAgain);
                 Interlocked.Exchange(ref _scanBusy, 0);
-                // Sekali saja setelah scan awal (yang membaca ratusan MB): bersihkan buffer besar & kembalikan memori ke OS.
                 if (!_initialTrimDone)
                 {
                     _initialTrimDone = true;
                     GC.Collect(2, GCCollectionMode.Forced, true, true);
                     GC.WaitForPendingFinalizers();
-                    try { SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1)); } catch { }
                 }
             });
         }

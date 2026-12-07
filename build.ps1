@@ -2,7 +2,10 @@
   Build AI Usage Watcher dengan csc.exe bawaan .NET Framework 4.x (tanpa Visual Studio / NuGet).
   Hasil: dist\AIUsageWatcher.exe + skrip.  -Package : juga buat dist\AIUsageWatcher-<versi>.zip untuk dibagikan.
 #>
-param([switch]$Package)
+param(
+    [switch]$Package,
+    [string]$CertThumbprint = ''
+)
 $ErrorActionPreference = 'Stop'
 $global:ProgressPreference = 'SilentlyContinue'
 $root = $PSScriptRoot
@@ -14,12 +17,11 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 $targetExe = Join-Path $dist 'AIUsageWatcher.exe'
+Get-ChildItem $dist -Filter '*.old*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 if (Test-Path $targetExe) {
     try { Remove-Item $targetExe -Force -ErrorAction Stop }
     catch {
-        $old = Join-Path $dist "AIUsageWatcher.exe.old"
-        if (Test-Path $old) { try { Remove-Item $old -Force -ErrorAction SilentlyContinue } catch {} }
-        Move-Item $targetExe $old -Force
+        throw "AIUsageWatcher.exe sedang berjalan. Tutup aplikasi terlebih dahulu sebelum build (penamaan .exe.old dinonaktifkan)."
     }
 }
 
@@ -40,6 +42,15 @@ $src = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object { $_.
     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
     $src
 if ($LASTEXITCODE -ne 0) { throw "Build gagal (exit $LASTEXITCODE)." }
+if (-not [string]::IsNullOrWhiteSpace($CertThumbprint)) {
+    $signtool = Get-Command 'signtool.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+    if (-not $signtool) {
+        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
+    }
+    if (-not $signtool) { throw 'signtool.exe tidak ditemukan untuk penandatanganan biner.' }
+    & $signtool sign /sha1 $CertThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $targetExe
+    if ($LASTEXITCODE -ne 0) { throw "signtool gagal (exit $LASTEXITCODE)." }
+}
 $legacyExe = Join-Path $dist 'ClaudeUsageWidget.exe'
 if (Test-Path $legacyExe) {
     try { Remove-Item $legacyExe -Force -ErrorAction SilentlyContinue } catch {}

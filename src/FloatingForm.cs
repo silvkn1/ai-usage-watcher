@@ -139,7 +139,6 @@ namespace ClaudeUsageWidget
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             BackColor = Palette.Bg;
-            BackdropOpacityPercent = 90;
             DoubleBuffered = true;
             Text = L.AppName;
             _pillTip.ShowAlways = true;
@@ -186,7 +185,7 @@ namespace ClaudeUsageWidget
         {
             base.OnHandleCreated(e);
             try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }  // sudut membulat Win11
-            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
+            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
             Relayout();
         }
 
@@ -218,7 +217,7 @@ namespace ClaudeUsageWidget
         public void ApplyTheme()
         {
             BackColor = Palette.Bg;
-            if (IsHandleCreated) DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
+            if (IsHandleCreated) DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
             Relayout();
             Invalidate();
         }
@@ -356,13 +355,11 @@ namespace ClaudeUsageWidget
         public int DockCenterY { get; set; }
         /// <summary>Jenis efek latar belakang Windows 11: "solid", "acrylic", "mica", "mica-alt".</summary>
         public string Backdrop { get; set; }
-        /// <summary>Opasitas efek blur (30–100%) saat backdrop aktif.</summary>
-        public int BackdropOpacityPercent { get; set; }
 
         public void ApplyBackdrop()
         {
             if (!IsHandleCreated) return;
-            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight, BackdropOpacityPercent > 0 ? BackdropOpacityPercent : 90);
+            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
             Invalidate();
         }
 
@@ -1613,7 +1610,9 @@ namespace ClaudeUsageWidget
             {
                 CompositingMode prev = e.Graphics.CompositingMode;
                 e.Graphics.CompositingMode = CompositingMode.SourceCopy;
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
+                int alpha = Backdrop == "acrylic" ? 210 : (Backdrop == "mica" ? 225 : 235);
+                Color bg = Palette.IsLight ? Color.FromArgb(alpha, 245, 245, 248) : Color.FromArgb(alpha, 22, 22, 26);
+                using (SolidBrush b = new SolidBrush(bg))
                 {
                     e.Graphics.FillRectangle(b, ClientRectangle);
                 }

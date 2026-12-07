@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ClaudeUsageWidget
@@ -69,75 +68,6 @@ namespace ClaudeUsageWidget
                 return best;
             }
             catch { return null; }
-        }
-
-        private sealed class ProbeJob : IDisposable
-        {
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
-            [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
-            [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-            [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr hObject);
-
-            [StructLayout(LayoutKind.Sequential)]
-            private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-            {
-                public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
-                public uint LimitFlags;
-                public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
-                public uint ActiveProcessLimit;
-                public UIntPtr Affinity;
-                public uint PriorityClass, SchedulingClass;
-            }
-            [StructLayout(LayoutKind.Sequential)]
-            private struct IO_COUNTERS
-            {
-                public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
-                public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
-            }
-            [StructLayout(LayoutKind.Sequential)]
-            private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-            {
-                public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-                public IO_COUNTERS IoInfo;
-                public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
-            }
-
-            private IntPtr _hJob;
-            public ProbeJob(Process p)
-            {
-                try
-                {
-                    _hJob = CreateJobObject(IntPtr.Zero, null);
-                    if (_hJob == IntPtr.Zero) return;
-                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-                    info.BasicLimitInformation.LimitFlags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                    int sz = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
-                    IntPtr ptr = Marshal.AllocHGlobal(sz);
-                    try
-                    {
-                        Marshal.StructureToPtr(info, ptr, false);
-                        if (!SetInformationJobObject(_hJob, 9, ptr, (uint)sz) || !AssignProcessToJobObject(_hJob, p.Handle))
-                        {
-                            CloseHandle(_hJob);
-                            _hJob = IntPtr.Zero;
-                        }
-                    }
-                    finally { Marshal.FreeHGlobal(ptr); }
-                }
-                catch
-                {
-                    if (_hJob != IntPtr.Zero) { try { CloseHandle(_hJob); } catch { } _hJob = IntPtr.Zero; }
-                }
-            }
-
-            public void Dispose()
-            {
-                if (_hJob != IntPtr.Zero)
-                {
-                    try { CloseHandle(_hJob); } catch { }
-                    _hJob = IntPtr.Zero;
-                }
-            }
         }
 
         private static string SettingsFile()
@@ -211,20 +141,17 @@ namespace ClaudeUsageWidget
                 p.ErrorDataReceived += delegate { };
                 try { p.Start(); }
                 catch (Exception ex) { return L.T("perr.start", ex.GetType().Name); }
-                using (ProbeJob job = new ProbeJob(p))
+                try { p.StandardInput.Close(); } catch { }
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                if (!p.WaitForExit(90 * 1000))
                 {
-                    try { p.StandardInput.Close(); } catch { }
-                    p.BeginOutputReadLine();
-                    p.BeginErrorReadLine();
-                    if (!p.WaitForExit(90 * 1000))
-                    {
-                        try { p.CancelOutputRead(); } catch { }
-                        try { p.CancelErrorRead(); } catch { }
-                        ProcessHelper.KillTree(p);
-                        return L.T("perr.timeout");
-                    }
-                    p.WaitForExit(3000);
+                    try { p.CancelOutputRead(); } catch { }
+                    try { p.CancelErrorRead(); } catch { }
+                    ProcessHelper.KillTree(p);
+                    return L.T("perr.timeout");
                 }
+                p.WaitForExit(3000);
             }
 
             foreach (string line in keep)

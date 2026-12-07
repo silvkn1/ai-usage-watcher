@@ -552,6 +552,7 @@ namespace ClaudeUsageWidget
         private static DateTime _lastFetch = DateTime.MinValue;
         private static DateTime _lastAttempt = DateTime.MinValue;
         private static int _busy;
+        private static int _lastGoodPort;
 
         internal static void SetTimestampsForTest(DateTime lastAttempt, DateTime lastFetch)
         {
@@ -566,7 +567,7 @@ namespace ClaudeUsageWidget
 
         internal static bool ShouldRefreshAt(bool force, DateTime now)
         {
-            if (force) return _lastAttempt == DateTime.MinValue || (now - _lastAttempt).TotalSeconds >= 5;
+            if (force) return _lastAttempt == DateTime.MinValue || (now - _lastAttempt).TotalSeconds >= 15;
             if (_lastAttempt == DateTime.MinValue) return true;
             int okSec = Math.Max(15, Math.Min(300, RefreshIntervalSeconds));
             if (_lastFetch != DateTime.MinValue && _lastFetch >= _lastAttempt)
@@ -638,10 +639,13 @@ namespace ClaudeUsageWidget
                                 {
                                     return File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a));
                                 });
-                                for (int i = 0; i < files.Length; i++)
+                                DateTime cutoffUtc = DateTime.UtcNow.AddHours(-12);
+                                int taken = 0;
+                                for (int i = 0; i < files.Length && taken < 2; i++)
                                 {
                                     try
                                     {
+                                        if (File.GetLastWriteTimeUtc(files[i]) < cutoffUtc) continue;
                                         string json = Paths.ReadAllTextShared(files[i]);
                                         Dictionary<string, object> o = J.Parse(json);
                                         if (o != null)
@@ -661,6 +665,7 @@ namespace ClaudeUsageWidget
                                                     UseHttps = httpsFallback,
                                                     Token = J.Str(o, "csrfToken")
                                                 });
+                                                taken++;
                                             }
                                         }
                                     }
@@ -672,6 +677,20 @@ namespace ClaudeUsageWidget
                     catch (Exception ex) { Log.Write("antigravity.daemon", ex); }
                 }
 
+                if (_lastGoodPort > 0 && candidates.Count > 1)
+                {
+                    for (int i = 1; i < candidates.Count; i++)
+                    {
+                        if (candidates[i].Port == _lastGoodPort)
+                        {
+                            DaemonCandidate good = candidates[i];
+                            candidates.RemoveAt(i);
+                            candidates.Insert(0, good);
+                            break;
+                        }
+                    }
+                }
+
                 for (int i = 0; i < candidates.Count; i++)
                 {
                     if (await QueryCandidateAsync(candidates[i]).ConfigureAwait(false))
@@ -679,6 +698,7 @@ namespace ClaudeUsageWidget
                         DateTime done = DateTime.Now;
                         _lastFetch = done;
                         _lastAttempt = done;
+                        _lastGoodPort = candidates[i].Port;
                         return true;
                     }
                 }
