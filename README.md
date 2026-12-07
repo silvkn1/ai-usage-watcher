@@ -97,7 +97,7 @@ Built-in 3-tab analytics window (`Project Cost Explorer...` from the tray/contex
 
 | Display & Layout | Alerts, Webhooks & Quiet Hours | Data Sources, Ollama & Pricing |
 |---|---|---|
-| Dark/Light/Follow Windows themes, Windows 11 Acrylic/Mica backdrop blur, opacity slider, Remaining mode, 3+ provider card layout, Mini Pill mode, and live Google Finance currency conversion with instant **Apply**. | Quota thresholds (`80,95`), reset alerts, context `>75%` alert, burn-rate spike cooldown, DPAPI-encrypted Discord/Slack/Telegram webhooks + **Test** button, **Quiet Hours**, **Daily/Weekly Digest**, budgets, and Claude Code hooks. | Toggle Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, Ollama (`port`), WSL scanning, CSV/JSON/Markdown exports, `custom_pricing.json` overrides, official pricing fetcher, and secret-free profile Export/Import. |
+| Dark/Light/Follow Windows themes, opacity slider, Remaining mode, 3+ provider card layout, Mini Pill mode, and live Google Finance currency conversion with instant **Apply**. | Quota thresholds (`80,95`), reset alerts, context `>75%` alert, burn-rate spike cooldown, DPAPI-encrypted Discord/Slack/Telegram webhooks + **Test** button, **Quiet Hours**, **Daily/Weekly Digest**, budgets, and Claude Code hooks. | Toggle Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, Ollama (`port`), WSL scanning, CSV/JSON/Markdown exports, `custom_pricing.json` overrides, official pricing fetcher, and secret-free profile Export/Import. |
 
 ---
 
@@ -111,7 +111,7 @@ Built-in 3-tab analytics window (`Project Cost Explorer...` from the tray/contex
 
 | Setup Wizard (3 Steps) | Grouped Right-Click Menu | About Dialog |
 |---|---|---|
-| Auto-detects installed AI tools, sets language & theme/backdrop/corner dock, and optionally installs the VS Code / Cursor companion extension. | Cleanly grouped submenus (**View & Layout**, **Reports & Tools**, **Help & About**) on both system tray icon and floating widget, plus quick project folder/terminal shortcuts. | Accessible via **Help & About -> About...** — shows current version, runtime, trusted GitHub repository link, one-click update check, and clipboard version copy. |
+| Auto-detects installed AI tools, sets language, theme & corner dock, and optionally installs the VS Code / Cursor companion extension. | Cleanly grouped submenus (**View & Layout**, **Reports & Tools**, **Help & About**) on both system tray icon and floating widget, plus quick project folder/terminal shortcuts. | Accessible via **Help & About -> About...** — shows current version, runtime, trusted GitHub repository link, one-click update check, and clipboard version copy. |
 
 ---
 
@@ -151,7 +151,7 @@ Most AI monitoring tools (such as `ccusage`, `cclimits`, or CLI statusline scrip
 
 ### ⚡ Productivity, Companion IDE & Reporting
 - **VS Code & Cursor Status Bar Companion**: One-click installation from the tray menu copies the lightweight extension to `%USERPROFILE%\.vscode\extensions` and `%USERPROFILE%\.cursor\extensions`. Displays live quota %, cost, and cache savings in the editor status bar, with a click Quick Pick menu to force refresh, open Project Cost Explorer, toggle compact/full mode, or copy `/compact` and status summaries.
-- **Windows 11 Mica & Acrylic Blur**: Native Desktop Window Manager (DWM) translucency (**Acrylic Blur**, **Mica**, **Mica Alt**, or **Solid**) with Win11 rounded corners and Per-Monitor DPI awareness.
+- **Native Win11 Rounded Corners & Opacity**: Clean Dark/Light/System themes with adjustable window opacity slider, Win11 rounded corners, and Per-Monitor DPI awareness.
 - **Multi-Monitor Snap & 4-Corner Docking**: Snap the widget to any monitor and dock to all 4 corners (**Top-Left**, **Top-Right**, **Bottom-Left**, **Bottom-Right**) or edge centers.
 - **Interactive Context Window & Quick Actions**:
   - Click `/compact` on the Context Bar to copy `/compact`; click `>_` to open terminal in the active project directory (`LastActiveCwd`).
@@ -236,7 +236,7 @@ ai-usage-watcher/
 │   ├── SetupWizardForm.cs     # 3-step first-run onboarding wizard
 │   ├── Sources.cs             # Rate limit reader, Official Pricing fetcher, Ollama & Connect-RPC client
 │   ├── Strings.cs             # Bilingual localization engine (English & Bahasa Indonesia)
-│   ├── Theming.cs             # Color palettes, Win11 DWM Mica/Acrylic & app icon extractor
+│   ├── Theming.cs             # Color palettes, Win11 dark titlebar & app icon extractor
 │   ├── TrayApp.cs             # Dynamic tray icon, watchers, grouped context menus & About dialog
 │   ├── Usage.cs               # Incremental log & session state scanner (Claude/AG/Codex/GeminiCLI/OpenCode)
 │   └── Webhook.cs             # SSRF-hardened alert dispatcher (Discord, Slack, Telegram & Generic)

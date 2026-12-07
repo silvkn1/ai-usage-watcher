@@ -97,7 +97,7 @@ Jendela analitik bertab lengkap (`Eksplorasi Biaya Proyek...` di menu tray/klik 
 
 | Tampilan & Tata Letak | Notifikasi, Webhook & Jam Hening | Sumber Data, Ollama & Harga |
 |---|---|---|
-| Tema Gelap/Terang/Ikuti Windows, efek kaca buram Win11 Acrylic/Mica, slider transparansi, Mode Sisa, layout kartu 3+ penyedia, mode Mini Pill, konversi Rupiah otomatis Google Finance, dan tombol **Terapkan** langsung. | Ambang kuota (`80,95`), alert reset, peringatan konteks `>75%`, jeda cooldown lonjakan token, webhook Discord/Slack/Telegram terenkripsi DPAPI + tombol **Uji**, **Jam Hening**, **Ringkasan Terjadwal**, anggaran, dan hook Claude Code. | Aktif/nonaktif Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, deteksi Ollama (`port`), log WSL, ekspor CSV/JSON/Markdown, override `custom_pricing.json`, penarik harga resmi, dan ekspor/impor profil bebas rahasia. |
+| Tema Gelap/Terang/Ikuti Windows, slider transparansi, Mode Sisa, layout kartu 3+ penyedia, mode Mini Pill, konversi Rupiah otomatis Google Finance, dan tombol **Terapkan** langsung. | Ambang kuota (`80,95`), alert reset, peringatan konteks `>75%`, jeda cooldown lonjakan token, webhook Discord/Slack/Telegram terenkripsi DPAPI + tombol **Uji**, **Jam Hening**, **Ringkasan Terjadwal**, anggaran, dan hook Claude Code. | Aktif/nonaktif Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, deteksi Ollama (`port`), log WSL, ekspor CSV/JSON/Markdown, override `custom_pricing.json`, penarik harga resmi, dan ekspor/impor profil bebas rahasia. |
 
 ---
 
@@ -111,7 +111,7 @@ Jendela analitik bertab lengkap (`Eksplorasi Biaya Proyek...` di menu tray/klik 
 
 | Panduan Penyiapan (3 Langkah) | Menu Klik Kanan Terkelompok | Dialog Tentang (About) |
 |---|---|---|
-| Otomatis mendeteksi tool AI terpasang, mengatur bahasa, tema/efek kaca/posisi sudut layar, serta opsi memasang ekstensi status bar VS Code / Cursor. | Submenu rapi (**Tampilan & Posisi**, **Laporan & Alat**, **Bantuan & Tentang**) di ikon tray maupun klik kanan widget, ditambah pintasan cepat folder/terminal proyek aktif. | Diakses lewat **Bantuan & Tentang -> Tentang...** — menampilkan versi aplikasi, runtime `.NET 4.8`, tautan repositori GitHub resmi, tombol periksa pembaruan, dan salin info. |
+| Otomatis mendeteksi tool AI terpasang, mengatur bahasa, tema & posisi sudut layar, serta opsi memasang ekstensi status bar VS Code / Cursor. | Submenu rapi (**Tampilan & Posisi**, **Laporan & Alat**, **Bantuan & Tentang**) di ikon tray maupun klik kanan widget, ditambah pintasan cepat folder/terminal proyek aktif. | Diakses lewat **Bantuan & Tentang -> Tentang...** — menampilkan versi aplikasi, runtime `.NET 4.8`, tautan repositori GitHub resmi, tombol periksa pembaruan, dan salin info. |
 
 ---
 
@@ -151,7 +151,7 @@ Sebagian besar alat pemantau AI (seperti `ccusage`, `cclimits`, atau skrip statu
 
 ### ⚡ Produktivitas, Ekstensi IDE & Pelaporan
 - **Status Bar Pendamping VS Code & Cursor**: Pasang sekali klik dari menu tray untuk menyalin ekstensi ke `%USERPROFILE%\.vscode\extensions` dan `%USERPROFILE%\.cursor\extensions`. Menampilkan persentase kuota, biaya, dan penghematan cache di footer editor dengan menu Quick Pick untuk refresh paksa, buka Eksplorasi Biaya Proyek, toggle mode ringkas, atau salin `/compact` dan ringkasan status.
-- **Efek Kaca Buram Windows 11 (Mica & Acrylic)**: Efek transparan Desktop Window Manager (DWM) asli (**Acrylic Blur**, **Mica**, **Mica Alt**, atau **Solid**) dengan sudut membulat Win11 dan Per-Monitor DPI.
+- **Sudut Membulat Win11 & Slider Transparansi**: Tema Gelap/Terang/Ikuti Windows dengan slider transparansi, sudut membulat Windows 11, dan Per-Monitor DPI.
 - **Snap Multi-Monitor & Tempel 4 Sudut Layar**: Pilih monitor tujuan dan tempel widget dengan presisi ke 4 sudut (**Kiri-Atas**, **Kanan-Atas**, **Kiri-Bawah**, **Kanan-Bawah**) atau tepi tengah layar.
 - **Konteks Sesi Interaktif & Aksi Cepat**:
   - Klik **`/compact`** di Bar Konteks untuk menyalin perintah `/compact`; klik **`>_`** untuk membuka terminal di folder proyek aktif terakhir (`LastActiveCwd`).
@@ -236,7 +236,7 @@ ai-usage-watcher/
 │   ├── SetupWizardForm.cs     # Panduan penyiapan awal 3 langkah
 │   ├── Sources.cs             # Pembaca rate limit, penarik harga resmi, Ollama & klien Connect-RPC
 │   ├── Strings.cs             # Mesin lokalisasi dwibahasa (English & Bahasa Indonesia)
-│   ├── Theming.cs             # Palet warna, efek Win11 DWM Mica/Acrylic & ekstraksi ikon aplikasi
+│   ├── Theming.cs             # Palet warna, dark titlebar Win11 & ekstraksi ikon aplikasi
 │   ├── TrayApp.cs             # Ikon tray dinamis, pemantau berkas, menu terkelompok & dialog Tentang
 │   ├── Usage.cs               # Pemindai log & status sesi (Claude/AG/Codex/GeminiCLI/OpenCode)
 │   └── Webhook.cs             # Pengirim webhook tahan SSRF (Discord, Slack, Telegram & Generic)

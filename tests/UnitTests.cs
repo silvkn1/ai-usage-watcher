@@ -1042,13 +1042,25 @@ namespace Tests
         public static void Test_Backdrop_Configuration_And_Validation()
         {
             AppConfig cfg = new AppConfig();
-            Assert.NotNull(cfg.Backdrop, "Backdrop must not be null");
-            Assert.True(DwmBackdrop.IsBackdropActive("acrylic"), "acrylic must be active");
-            Assert.True(DwmBackdrop.IsBackdropActive("mica"), "mica must be active");
-            Assert.True(DwmBackdrop.IsBackdropActive("mica-alt"), "mica-alt must be active");
-            Assert.False(DwmBackdrop.IsBackdropActive("solid"), "solid must not be active backdrop");
-            Assert.False(DwmBackdrop.IsBackdropActive("none"), "none must not be active backdrop");
-            Assert.False(DwmBackdrop.IsBackdropActive(""), "empty must not be active backdrop");
+            Assert.Equal("solid", cfg.Backdrop, "Default Backdrop must normalize to solid");
+            cfg.Backdrop = "acrylic";
+            cfg.Normalize();
+            Assert.Equal("solid", cfg.Backdrop, "Legacy Backdrop values must normalize to solid");
+
+            string prevLang = L.Lang;
+            try
+            {
+                L.Set("en");
+                string fsEn = L.T("set.hidefs");
+                Assert.True(fsEn.Contains("presentation") && fsEn.Contains("D3D"), "EN set.hidefs must describe presentation/D3D mode");
+                L.Set("id");
+                string fsId = L.T("set.hidefs");
+                Assert.True(fsId.Contains("presentasi") && fsId.Contains("game"), "ID set.hidefs must describe presentasi/game mode");
+            }
+            finally
+            {
+                L.Set(prevLang);
+            }
         }
 
         public static void Test_Corner_Snap_Docking_Coordinates()
@@ -2855,7 +2867,6 @@ namespace Tests
 
                 using (FloatingForm f = new FloatingForm())
                 {
-                    f.Backdrop = "solid";
                     f.SetData(vm);
                     IntPtr h = f.Handle;
                     Assert.NotNull(h);
@@ -3954,9 +3965,8 @@ namespace Tests
                         typeof(TrayApp).GetMethod("SetWindowPos", AnyStatic) == null &&
                         typeof(TrayApp).GetMethod("SetProcessWorkingSetSize", AnyStatic) == null,
                 "TrayApp must not P/Invoke foreign-window inspection, SetWindowPos, or SetProcessWorkingSetSize");
-            Assert.True(typeof(DwmBackdrop).GetMethod("SetWindowCompositionAttribute", AnyStatic) == null &&
-                        typeof(DwmBackdrop).GetMethod("SetCompositionAccent", AnyStatic) == null,
-                "DwmBackdrop must not call undocumented SetWindowCompositionAttribute");
+            Assert.True(typeof(DarkUi).Assembly.GetType("ClaudeUsageWidget.DwmBackdrop") == null,
+                "Dead DwmBackdrop class must stay removed");
             Assert.True(typeof(ContextMenuDismiss).GetMethod("GetForegroundWindow", AnyStatic) == null &&
                         typeof(ContextMenuDismiss).GetMethod("GetWindowThreadProcessId", AnyStatic) == null,
                 "ContextMenuDismiss must not poll foreign foreground PIDs");
@@ -4586,16 +4596,10 @@ namespace Tests
 
         public static void Test_Backdrop_FloatingAccentColors_And_Paint()
         {
-            Assert.True(DwmBackdrop.IsBackdropActive("acrylic"));
-            Assert.True(DwmBackdrop.IsBackdropActive("mica"));
-            Assert.True(DwmBackdrop.IsBackdropActive("mica-alt"));
-            Assert.False(DwmBackdrop.IsBackdropActive("solid"));
-
-            // Paint FloatingForm cleanly across all 4 modes x 2 themes x 2 layouts (Full + Compact Mini Pill)
+            // Paint FloatingForm cleanly across 2 themes x 2 layouts (Full + Compact Mini Pill)
             bool prevLight = Palette.IsLight;
             try
             {
-                string[] modes = new[] { "solid", "acrylic", "mica", "mica-alt" };
                 bool[] themes = new[] { false, true };
                 ViewModel vm = new ViewModel
                 {
@@ -4611,21 +4615,16 @@ namespace Tests
                 for (int ti = 0; ti < themes.Length; ti++)
                 {
                     Palette.Apply(themes[ti]);
-                    for (int mi = 0; mi < modes.Length; mi++)
+                    using (FloatingForm ff = new FloatingForm())
                     {
-                        using (FloatingForm ff = new FloatingForm())
-                        {
-                            ff.Backdrop = modes[mi];
-                            ff.SetData(vm);
-                            ff.ApplyTheme();
-                            using (Bitmap bmpFull = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
-                                ff.DrawToBitmap(bmpFull, new Rectangle(0, 0, ff.Width, ff.Height));
+                        ff.SetData(vm);
+                        ff.ApplyTheme();
+                        using (Bitmap bmpFull = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
+                            ff.DrawToBitmap(bmpFull, new Rectangle(0, 0, ff.Width, ff.Height));
 
-                            ff.Compact = true;
-                            ff.ApplyBackdrop();
-                            using (Bitmap bmpCompact = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
-                                ff.DrawToBitmap(bmpCompact, new Rectangle(0, 0, ff.Width, ff.Height));
-                        }
+                        ff.Compact = true;
+                        using (Bitmap bmpCompact = new Bitmap(Math.Max(1, ff.Width), Math.Max(1, ff.Height)))
+                            ff.DrawToBitmap(bmpCompact, new Rectangle(0, 0, ff.Width, ff.Height));
                     }
                 }
             }

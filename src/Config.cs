@@ -195,7 +195,7 @@ namespace ClaudeUsageWidget
             RefreshIntervalSec = 30;
             OllamaEnabled = true;
             OllamaPort = 11434;
-            Backdrop = DwmBackdrop.IsWindows11 ? "acrylic" : "solid";
+            Backdrop = "solid";
         }
 
         public static AppConfig Load()
@@ -249,8 +249,7 @@ namespace ClaudeUsageWidget
                 }
             }
             if (OllamaPort <= 0 || OllamaPort > 65535) OllamaPort = 11434;
-            if (Backdrop != "solid" && Backdrop != "acrylic" && Backdrop != "mica" && Backdrop != "mica-alt")
-                Backdrop = DwmBackdrop.IsWindows11 ? "acrylic" : "solid";
+            Backdrop = "solid";
             if (CardLayout != "2col" && CardLayout != "3col") CardLayout = "auto";
             if (MiniPillMode != "highest" && MiniPillMode != "cost_runway") MiniPillMode = "all";
             if (QuietStartHour < 0 || QuietStartHour > 23) QuietStartHour = 22;

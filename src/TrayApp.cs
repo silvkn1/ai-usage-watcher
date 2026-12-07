@@ -136,7 +136,6 @@ namespace ClaudeUsageWidget
 
             Palette.Apply(ThemeUtil.ResolveLight(_cfg.Theme));
             _float = new FloatingForm();
-            _float.Backdrop = _cfg.Backdrop;
             _float.Compact = _cfg.Compact;
             _float.ClickThrough = _cfg.ClickThrough;
             ApplyOpacity();
@@ -190,7 +189,6 @@ namespace ClaudeUsageWidget
             _float.PlaceAt(_cfg.FloatX, _cfg.FloatY, _cfg.HasPosition);
             _float.Edge = _cfg.DockEdge;
             _float.MonitorName = _cfg.DockMonitor;
-            _float.Backdrop = _cfg.Backdrop;
             Point dockCenter = _float.DockDefaultCenter();
             _float.DockCenterX = _cfg.HasDockX ? _cfg.DockCenterX : dockCenter.X;
             _float.DockCenterY = _cfg.HasDockY ? _cfg.DockCenterY : dockCenter.Y;
@@ -290,7 +288,6 @@ namespace ClaudeUsageWidget
             if (_popup == null || _popup.IsDisposed)
             {
                 _popup = new FloatingForm(true);
-                _popup.Backdrop = _cfg.Backdrop;
                 _popup.Dismissed += delegate { _popupHiddenAt = DateTime.Now; };
                 _popup.DoneSessionsClicked += delegate { AcknowledgeDoneSessions(); };
                 _popup.SessionMenuRequested += delegate(object s, MouseEventArgs me) { ShowSessionJumpMenu(_popup, me.Location); };
@@ -1672,7 +1669,6 @@ namespace ClaudeUsageWidget
             _scanner.SetTrackProjects(true);
             _float.Edge = _cfg.DockEdge;
             _float.MonitorName = _cfg.DockMonitor;
-            _float.Backdrop = _cfg.Backdrop;
             if (oldEdge != _cfg.DockEdge || oldMonitor != _cfg.DockMonitor)
             {
                 Point c = _float.DockDefaultCenter();   // tepi/monitor baru: mulai dari tengah tepi itu

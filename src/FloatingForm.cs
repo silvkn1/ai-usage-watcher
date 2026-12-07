@@ -185,7 +185,7 @@ namespace ClaudeUsageWidget
         {
             base.OnHandleCreated(e);
             try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }  // sudut membulat Win11
-            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
+            DarkUi.TitleBar(Handle, !Palette.IsLight);
             Relayout();
         }
 
@@ -217,7 +217,7 @@ namespace ClaudeUsageWidget
         public void ApplyTheme()
         {
             BackColor = Palette.Bg;
-            if (IsHandleCreated) DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
+            if (IsHandleCreated) DarkUi.TitleBar(Handle, !Palette.IsLight);
             Relayout();
             Invalidate();
         }
@@ -353,15 +353,6 @@ namespace ClaudeUsageWidget
         public string MonitorName = "";
         /// <summary>Titik tengah vertikal widget saat menempel di tepi kiri/kanan (koordinat layar).</summary>
         public int DockCenterY { get; set; }
-        /// <summary>Jenis efek latar belakang Windows 11: "solid", "acrylic", "mica", "mica-alt".</summary>
-        public string Backdrop { get; set; }
-
-        public void ApplyBackdrop()
-        {
-            if (!IsHandleCreated) return;
-            DwmBackdrop.Apply(Handle, Backdrop, !Palette.IsLight);
-            Invalidate();
-        }
 
         private Screen DockScreen()
         {
@@ -1085,9 +1076,7 @@ namespace ClaudeUsageWidget
             int pillW = right - x;
             Rectangle pillRect = new Rectangle(x, y, pillW, rh);
 
-            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
-            Color pillBase = ThemeUtil.Blend(Palette.Track, Palette.Bg, 0.35);
-            Color pillBg = glass ? Color.FromArgb(Palette.IsLight ? 44 : 38, pillBase) : pillBase;
+            Color pillBg = ThemeUtil.Blend(Palette.Track, Palette.Bg, 0.35);
             using (SolidBrush pb = new SolidBrush(pillBg))
                 g.FillRectangle(pb, pillRect);
 
@@ -1233,8 +1222,7 @@ namespace ClaudeUsageWidget
                 }
             }
 
-            Color pillBorder = glass ? Color.FromArgb(Palette.IsLight ? 95 : 80, Palette.Border) : Palette.Border;
-            using (Pen pp = new Pen(pillBorder, 1f))
+            using (Pen pp = new Pen(Palette.Border, 1f))
                 g.DrawRectangle(pp, x, y, Math.Max(0, pillW - 1), Math.Max(0, rh - 1));
         }
 
@@ -1401,10 +1389,8 @@ namespace ClaudeUsageWidget
 
         private void DrawCardCol(Graphics g, CardCol col, Rectangle rect, float s, int titleRightPad = 0)
         {
-            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
-            Color cardBase = ThemeUtil.Blend(Palette.Surface, Palette.Bg, Palette.IsLight ? 0.30 : 0.45);
-            Color cardBg = glass ? Color.FromArgb(Palette.IsLight ? 95 : 85, cardBase) : cardBase;
-            Color cardBorder = glass ? Color.FromArgb(Palette.IsLight ? 95 : 80, Palette.Border) : Palette.Border;
+            Color cardBg = ThemeUtil.Blend(Palette.Surface, Palette.Bg, Palette.IsLight ? 0.30 : 0.45);
+            Color cardBorder = Palette.Border;
             using (SolidBrush bg = new SolidBrush(cardBg))
                 g.FillRectangle(bg, rect);
             using (Pen border = new Pen(cardBorder, 1f))
@@ -1582,46 +1568,7 @@ namespace ClaudeUsageWidget
 
         private void DrawTextUi(Graphics g, string text, Font font, Rectangle rect, Color color, TextFormatFlags flags)
         {
-            if (!DwmBackdrop.IsBackdropActive(Backdrop))
-            {
-                TextRenderer.DrawText(g, text, font, rect, color, flags);
-                return;
-            }
-            if (string.IsNullOrEmpty(text) || rect.Width <= 0 || rect.Height <= 0) return;
-            using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic))
-            {
-                sf.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
-                sf.Alignment = (flags & TextFormatFlags.HorizontalCenter) != 0
-                    ? StringAlignment.Center
-                    : ((flags & TextFormatFlags.Right) != 0 ? StringAlignment.Far : StringAlignment.Near);
-                sf.LineAlignment = (flags & TextFormatFlags.VerticalCenter) != 0
-                    ? StringAlignment.Center
-                    : ((flags & TextFormatFlags.Bottom) != 0 ? StringAlignment.Far : StringAlignment.Near);
-                sf.Trimming = (flags & TextFormatFlags.EndEllipsis) != 0 ? StringTrimming.EllipsisCharacter : StringTrimming.None;
-                if ((flags & TextFormatFlags.NoPrefix) != 0) sf.HotkeyPrefix = HotkeyPrefix.None;
-                using (SolidBrush br = new SolidBrush(color))
-                    g.DrawString(text, font, br, new RectangleF(rect.X, rect.Y, rect.Width, rect.Height), sf);
-            }
-        }
-
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            if (DwmBackdrop.IsBackdropActive(Backdrop))
-            {
-                CompositingMode prev = e.Graphics.CompositingMode;
-                e.Graphics.CompositingMode = CompositingMode.SourceCopy;
-                int alpha = Backdrop == "acrylic" ? 210 : (Backdrop == "mica" ? 225 : 235);
-                Color bg = Palette.IsLight ? Color.FromArgb(alpha, 245, 245, 248) : Color.FromArgb(alpha, 22, 22, 26);
-                using (SolidBrush b = new SolidBrush(bg))
-                {
-                    e.Graphics.FillRectangle(b, ClientRectangle);
-                }
-                e.Graphics.CompositingMode = prev;
-            }
-            else
-            {
-                base.OnPaintBackground(e);
-            }
+            TextRenderer.DrawText(g, text, font, rect, color, flags);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1629,7 +1576,7 @@ namespace ClaudeUsageWidget
             EnsureFonts();
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = DwmBackdrop.IsBackdropActive(Backdrop) ? TextRenderingHint.AntiAliasGridFit : TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             float s = DpiScale;
             int pad = ShowCompact ? 0 : (int)(10 * s);
             int y = pad, x = pad, right = ClientSize.Width - pad;
@@ -1853,11 +1800,8 @@ namespace ClaudeUsageWidget
 
         private void DrawHeaderIconBtn(Graphics g, Rectangle r, string glyph)
         {
-            bool glass = DwmBackdrop.IsBackdropActive(Backdrop);
-            Color fill = glass ? Color.FromArgb(Palette.IsLight ? 115 : 95, Palette.Surface) : Palette.Surface;
-            Color bdr = glass ? Color.FromArgb(Palette.IsLight ? 110 : 90, Palette.Border) : Palette.Border;
-            using (SolidBrush br = new SolidBrush(fill)) g.FillRectangle(br, r);
-            using (Pen pn = new Pen(bdr, 1f)) g.DrawRectangle(pn, r.X, r.Y, r.Width - 1, r.Height - 1);
+            using (SolidBrush br = new SolidBrush(Palette.Surface)) g.FillRectangle(br, r);
+            using (Pen pn = new Pen(Palette.Border, 1f)) g.DrawRectangle(pn, r.X, r.Y, r.Width - 1, r.Height - 1);
             DrawTextUi(g, glyph, _fSmall, r, Palette.Dim,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }

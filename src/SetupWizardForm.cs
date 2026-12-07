@@ -9,7 +9,6 @@ namespace ClaudeUsageWidget
     internal class SetupWizardForm : Form
     {
         private static readonly string[] Edges = { "top", "top-left", "top-right", "bottom", "bottom-left", "bottom-right", "left", "right" };
-        private static readonly string[] Backdrops = { "acrylic", "mica", "mica-alt", "solid" };
 
         private readonly AppConfig _cfg;
         private readonly string _initialLang = L.Lang;
@@ -89,11 +88,9 @@ namespace ClaudeUsageWidget
         private readonly NumericUpDown _numOllamaPort = new NumericUpDown();
         private readonly Label _lblLang = new Label();
 
-        // Step 2 controls (Theme, Backdrop & Placement)
+        // Step 2 controls (Theme & Placement)
         private readonly Label _lblTheme = new Label();
         private readonly ComboBox _cboTheme = new ComboBox();
-        private readonly Label _lblBackdrop = new Label();
-        private readonly ComboBox _cboBackdrop = new ComboBox();
         private readonly Label _lblCardLayout = new Label();
         private readonly ComboBox _cboCardLayout = new ComboBox();
         private readonly CheckBox _chkDock = new CheckBox();
@@ -500,32 +497,13 @@ namespace ClaudeUsageWidget
             _cboTheme.Margin = new Padding(0, 4, 0, 8);
             t.Controls.Add(_cboTheme, 1, 0);
 
-            // Backdrop row
-            _lblBackdrop.Text = L.T("wizard.backdrop");
-            _lblBackdrop.Font = MakeFont("Segoe UI Semibold", 9f, FontStyle.Bold);
-            _lblBackdrop.AutoSize = true;
-            _lblBackdrop.UseMnemonic = false;
-            _lblBackdrop.Anchor = AnchorStyles.Left;
-            t.Controls.Add(_lblBackdrop, 0, 1);
-
-            _cboBackdrop.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cboBackdrop.Width = 220;
-            _cboBackdrop.Items.Add(L.T("backdrop.acrylic"));
-            _cboBackdrop.Items.Add(L.T("backdrop.mica"));
-            _cboBackdrop.Items.Add(L.T("backdrop.mica_alt"));
-            _cboBackdrop.Items.Add(L.T("backdrop.solid"));
-            int bi = Array.IndexOf(Backdrops, _cfg.Backdrop);
-            _cboBackdrop.SelectedIndex = bi >= 0 ? bi : 0;
-            _cboBackdrop.Margin = new Padding(0, 4, 0, 14);
-            t.Controls.Add(_cboBackdrop, 1, 1);
-
             // Divider row
             Label div = new Label();
             div.BorderStyle = BorderStyle.Fixed3D;
             div.Height = 2;
             div.Dock = DockStyle.Top;
             div.Margin = new Padding(0, 4, 0, 14);
-            t.Controls.Add(div, 0, 2);
+            t.Controls.Add(div, 0, 1);
             t.SetColumnSpan(div, 2);
 
             // Dock Checkbox row
@@ -535,7 +513,7 @@ namespace ClaudeUsageWidget
             _chkDock.UseMnemonic = false;
             _chkDock.Checked = _cfg.DockTop;
             _chkDock.Margin = new Padding(0, 0, 0, 8);
-            t.Controls.Add(_chkDock, 0, 3);
+            t.Controls.Add(_chkDock, 0, 2);
             t.SetColumnSpan(_chkDock, 2);
 
             // Dock Position row
@@ -544,7 +522,7 @@ namespace ClaudeUsageWidget
             _lblEdge.UseMnemonic = false;
             _lblEdge.Anchor = AnchorStyles.Left;
             _lblEdge.Margin = new Padding(22, 0, 0, 0);
-            t.Controls.Add(_lblEdge, 0, 4);
+            t.Controls.Add(_lblEdge, 0, 3);
 
             _cboEdge.DropDownStyle = ComboBoxStyle.DropDownList;
             _cboEdge.Width = 220;
@@ -559,7 +537,7 @@ namespace ClaudeUsageWidget
             int ei = Array.IndexOf(Edges, _cfg.DockEdge);
             _cboEdge.SelectedIndex = ei >= 0 ? ei : 0;
             _cboEdge.Margin = new Padding(0, 2, 0, 16);
-            t.Controls.Add(_cboEdge, 1, 4);
+            t.Controls.Add(_cboEdge, 1, 3);
 
             // View Mode row
             _lblMode.Text = L.T("wizard.view.mode");
@@ -567,7 +545,7 @@ namespace ClaudeUsageWidget
             _lblMode.AutoSize = true;
             _lblMode.UseMnemonic = false;
             _lblMode.Margin = new Padding(0, 0, 0, 6);
-            t.Controls.Add(_lblMode, 0, 5);
+            t.Controls.Add(_lblMode, 0, 4);
             t.SetColumnSpan(_lblMode, 2);
 
             _rbDualCards.Text = L.T("wizard.view.dual");
@@ -575,7 +553,7 @@ namespace ClaudeUsageWidget
             _rbDualCards.UseMnemonic = false;
             _rbDualCards.Checked = !_cfg.Compact;
             _rbDualCards.Margin = new Padding(22, 0, 0, 4);
-            t.Controls.Add(_rbDualCards, 0, 6);
+            t.Controls.Add(_rbDualCards, 0, 5);
             t.SetColumnSpan(_rbDualCards, 2);
 
             _rbPill.Text = L.T("wizard.view.pill");
@@ -583,7 +561,7 @@ namespace ClaudeUsageWidget
             _rbPill.UseMnemonic = false;
             _rbPill.Checked = _cfg.Compact;
             _rbPill.Margin = new Padding(22, 0, 0, 12);
-            t.Controls.Add(_rbPill, 0, 7);
+            t.Controls.Add(_rbPill, 0, 6);
             t.SetColumnSpan(_rbPill, 2);
 
             _lblCardLayout.Text = L.T("wizard.cardlayout");
@@ -591,7 +569,7 @@ namespace ClaudeUsageWidget
             _lblCardLayout.AutoSize = true;
             _lblCardLayout.UseMnemonic = false;
             _lblCardLayout.Anchor = AnchorStyles.Left;
-            t.Controls.Add(_lblCardLayout, 0, 8);
+            t.Controls.Add(_lblCardLayout, 0, 7);
 
             _cboCardLayout.DropDownStyle = ComboBoxStyle.DropDownList;
             _cboCardLayout.Width = 220;
@@ -599,7 +577,7 @@ namespace ClaudeUsageWidget
             _cboCardLayout.Items.Add(L.T("set.cardlayout.2col"));
             _cboCardLayout.Items.Add(L.T("set.cardlayout.3col"));
             _cboCardLayout.SelectedIndex = _cfg.CardLayout == "3col" ? 2 : (_cfg.CardLayout == "2col" ? 1 : 0);
-            t.Controls.Add(_cboCardLayout, 1, 8);
+            t.Controls.Add(_cboCardLayout, 1, 7);
 
             _page2.Controls.Add(t);
         }
@@ -795,7 +773,6 @@ namespace ClaudeUsageWidget
             _lblOllamaDesc.Text = L.T("wizard.ollama.desc");
 
             _lblTheme.Text = L.T("wizard.theme");
-            _lblBackdrop.Text = L.T("wizard.backdrop");
             _lblCardLayout.Text = L.T("wizard.cardlayout");
             _chkDock.Text = L.T("wizard.dock.enable");
             _lblEdge.Text = L.T("wizard.dock.pos");
@@ -803,7 +780,6 @@ namespace ClaudeUsageWidget
             _rbDualCards.Text = L.T("wizard.view.dual");
             _rbPill.Text = L.T("wizard.view.pill");
             RefillCombo(_cboTheme, L.T("set.theme.dark"), L.T("set.theme.light"), L.T("set.theme.system"));
-            RefillCombo(_cboBackdrop, L.T("backdrop.acrylic"), L.T("backdrop.mica"), L.T("backdrop.mica_alt"), L.T("backdrop.solid"));
             RefillCombo(_cboEdge, L.T("edge.top"), L.T("edge.top_left"), L.T("edge.top_right"),
                 L.T("edge.bottom"), L.T("edge.bottom_left"), L.T("edge.bottom_right"), L.T("edge.left"), L.T("edge.right"));
             RefillCombo(_cboCardLayout, L.T("set.cardlayout.auto"), L.T("set.cardlayout.2col"), L.T("set.cardlayout.3col"));
@@ -854,7 +830,6 @@ namespace ClaudeUsageWidget
 
             ThemeCombo(_cboLang);
             ThemeCombo(_cboTheme);
-            ThemeCombo(_cboBackdrop);
             ThemeCombo(_cboCardLayout);
             ThemeCombo(_cboEdge);
             _numOllamaPort.BackColor = Palette.Surface;
@@ -942,8 +917,6 @@ namespace ClaudeUsageWidget
                 _cfg.OllamaPort = (int)_numOllamaPort.Value;
 
                 _cfg.Theme = _cboTheme.SelectedIndex == 1 ? "light" : (_cboTheme.SelectedIndex == 2 ? "system" : "dark");
-                if (_cboBackdrop.SelectedIndex >= 0 && _cboBackdrop.SelectedIndex < Backdrops.Length)
-                    _cfg.Backdrop = Backdrops[_cboBackdrop.SelectedIndex];
 
                 _cfg.DockTop = _chkDock.Checked;
                 if (_cboEdge.SelectedIndex >= 0 && _cboEdge.SelectedIndex < Edges.Length)
